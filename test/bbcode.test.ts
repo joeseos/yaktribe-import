@@ -93,6 +93,25 @@ test('public gallery images show from the bucket, albums and other items are dro
   assert.deepEqual(stats.unknownTags, {});
 });
 
+test('[IMG] of a YakTribe gallery item or attachment shows from the bucket like an embed', () => {
+  assert.equal(
+    html('[IMG]https://yaktribe.games/community/media/my-gang.12/full[/IMG] [IMG]https://yaktribe.games/community/media/12/full?d=1[/IMG]'),
+    '<p><img src="https://img.test/attachments/80.webp" alt=""> <img src="https://img.test/attachments/80.webp" alt=""></p>',
+  );
+  assert.equal(
+    html('[IMG]https://yaktribe.games/community/attachments/goliath-jpg.5/[/IMG]'),
+    '<p><img src="https://img.test/attachments/5.webp" alt=""></p>',
+  );
+  // Not imported: the address stays as it was
+  assert.equal(
+    html('[IMG]https://yaktribe.games/community/media/13/full[/IMG]'),
+    '<p><img src="https://yaktribe.games/community/media/13/full" alt=""></p>',
+  );
+  const refs = collectRefs(parse('[IMG]https://yaktribe.games/community/media/x.12/full[/IMG][IMG]https://yaktribe.games/community/attachments/a.5/[/IMG]', emptyStats()));
+  assert.deepEqual([...refs.mediaIds], [12]);
+  assert.deepEqual([...refs.attachmentIds], [5]);
+});
+
 test('mentions link to a claimed profile, else bold text', () => {
   assert.equal(
     html('[USER=45]@Kal[/USER] and [USER=46]@Zed[/USER]'),

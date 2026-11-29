@@ -62,6 +62,16 @@ const TAG = /\[(\/?)([a-z]+|\*)(=[^\]]*|\s[^\]]*)?\]/gi;
 const YAKTRIBE_LINK =
   /^https?:\/\/(?:www\.)?yaktribe\.games\/community\/(threads|posts)\/(?:[^/?#]*\.)?(\d+)\/?(?:(?:page-\d+)?[/#]?post-(\d+))?/i;
 
+// [IMG] addresses of YakTribe's own files: …/media/title.123/full (a gallery item) and …/attachments/photo-jpg.456/
+const YAKTRIBE_IMAGE =
+  /^https?:\/\/(?:www\.)?yaktribe\.games\/community\/(media|attachments)\/(?:[^/?#]*\.)?(\d+)\/?(?:full\/?)?(?:[?#].*)?$/i;
+
+/** The gallery item or attachment an [IMG] shows from YakTribe, which the import stores like an embed */
+function yaktribeImage(src: string): { media: boolean; id: number } | null {
+  const image = YAKTRIBE_IMAGE.exec(src.trim());
+  return image ? { media: image[1].toLowerCase() === 'media', id: Number(image[2]) } : null;
+}
+
 /** The YakTribe thread or post a link goes to */
 function yaktribeTarget(url: string): { post: boolean; id: number } | null {
   const link = YAKTRIBE_LINK.exec(url);
@@ -254,6 +264,10 @@ export function collectRefs(nodes: Node[], refs = emptyRefs()) {
       const mediaId = galleryMediaId(node);
       if (mediaId) refs.mediaIds.add(mediaId);
     }
+    if (node.name === 'img') {
+      const image = yaktribeImage(rawText(node));
+      if (image) (image.media ? refs.mediaIds : refs.attachmentIds).add(image.id);
+    }
     collectRefs(node.children, refs);
   }
   return refs;
@@ -349,6 +363,9 @@ class Renderer {
       }
       case 'img': {
         const src = rawText(node).trim();
+        const own = yaktribeImage(src);
+        const stored = own && (own.media ? this.resolver.galleryMedia(own.id) : this.resolver.attachment(own.id));
+        if (stored) return this.image(stored, node.attrs.alt);
         if (/^https:\/\//i.test(src)) return `<img src="${escapeHtml(src)}" alt="${escapeHtml(node.attrs.alt ?? '')}">`;
         this.stats.httpImagesLinked++;
         return this.link(src);
