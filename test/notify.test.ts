@@ -24,3 +24,10 @@ test('one email per address, in account order', () => {
     [{ email: 'Kal@Example.com', userIds: [3, 2] }, { email: 'bob@yak.test', userIds: [1] }],
   );
 });
+
+test('a link holding an address stays one link, and a byte-order mark is ignored', () => {
+  assert.equal(
+    readEmail('﻿Subject: Hi\n\nhttps://a.com/?to=x@y.com or x@y.com').html,
+    '<p><a href="https://a.com/?to=x@y.com">https://a.com/?to=x@y.com</a> or <a href="mailto:x@y.com">x@y.com</a></p>',
+  );
+});

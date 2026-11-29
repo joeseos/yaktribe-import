@@ -15,7 +15,7 @@ Emails every member with an address (members whose email already bounces on YakT
 are left out), most recently active first, one email per address. Each run sends up to
 what SES allows for the last 24 hours, so run it once a day until it says everyone has
 been sent to. Who was sent to is kept in <REPORT_DIR>/notify-sent.txt by user id, and
-addresses SES rejects in notify-failed.csv; neither is sent to again.
+addresses SES refuses as malformed in notify-failed.csv; neither is sent to again.
 
   --email <file>     The email: "Subject: …" on the first line, a blank line, then the text
   --dry-run          Count who would get it and print the email, send nothing
@@ -28,8 +28,8 @@ Settings come from the environment or .env:
   AWS_REGION                                      the SES account's region, for example eu-west-1
   SES_FROM                                        for example "YakTribe <admin@yaktribe.games>"`;
 
-/** An address's own rejection: noted, and the run goes on. Anything else (paused account, quota) stops it. */
-const PER_ADDRESS_ERRORS = new Set(['MessageRejected', 'BadRequestException']);
+/** SES refusing the address itself (malformed): noted, and the run goes on. Anything else (an unverified sender, a paused account, the quota) stops it. */
+const ADDRESS_ERROR = 'BadRequestException';
 
 interface Recipient {
   email: string;
@@ -39,7 +39,7 @@ interface Recipient {
 
 /** The email file: a Subject line, a blank line, the text. Paragraphs are split by blank lines. */
 export function readEmail(text: string) {
-  const [first, ...rest] = text.replace(/\r\n/g, '\n').split('\n');
+  const [first, ...rest] = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
   const subject = /^Subject:\s*(.+)$/i.exec(first)?.[1].trim();
   if (!subject) throw new Error('The email file must start with "Subject: …"');
   const body = rest.join('\n').trim();
@@ -47,8 +47,7 @@ export function readEmail(text: string) {
   const html = body
     .split(/\n{2,}/)
     .map((paragraph) => `<p>${escapeHtml(paragraph)
-      .replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]/g, (url) => `<a href="${url}">${url}</a>`)
-      .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, (address) => `<a href="mailto:${address}">${address}</a>`)
+      .replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)]|[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, (link) => `<a href="${link.includes('://') ? '' : 'mailto:'}${link}">${link}</a>`)
       .replace(/\n/g, '<br>')}</p>`)
     .join('\n');
   return { subject, text: body, html };
@@ -125,16 +124,19 @@ async function main() {
     return;
   }
 
-  const ses = new SESv2Client({ region: env('AWS_REGION') });
+  // More retries than the SDK's 3, so a passing network or throttling error doesn't end a day's run
+  const ses = new SESv2Client({ region: env('AWS_REGION'), maxAttempts: 6 });
   const { SendQuota: quota } = await ses.send(new GetAccountCommand({}));
-  const left = Math.floor((quota?.Max24HourSend ?? 0) - (quota?.SentLast24Hours ?? 0));
+  // -1 means no daily limit
+  const max = quota?.Max24HourSend ?? 0;
+  const left = max < 0 ? Infinity : Math.max(0, Math.floor(max - (quota?.SentLast24Hours ?? 0)));
   const rate = Math.max(1, Math.floor(quota?.MaxSendRate ?? 1));
   const batch = due.slice(0, Math.min(left, values.limit ? Number(values.limit) : Infinity));
   if (!batch.length) {
     console.log('The SES quota for the last 24 hours is used up. Run it again later.');
     return;
   }
-  console.log(`SES allows ${fmt(left)} more in the last 24 hours, ${rate} a second. Sending ${fmt(batch.length)}.`);
+  console.log(`SES allows ${left === Infinity ? 'any number' : fmt(left)} more in the last 24 hours, ${rate} a second. Sending ${fmt(batch.length)}.`);
 
   mkdirSync(reportDir, { recursive: true });
   const from = env('SES_FROM');
@@ -156,18 +158,18 @@ async function main() {
             },
           },
         }));
-        delivered++;
-        if (recipient.userIds.length) appendFileSync(sentFile, recipient.userIds.map((id) => `${id}\n`).join(''));
       } catch (error) {
-        const name = error instanceof Error ? error.name : '';
-        if (!PER_ADDRESS_ERRORS.has(name)) {
+        if (!(error instanceof Error && error.name === ADDRESS_ERROR)) {
           stop ??= error;
           return;
         }
         rejected++;
-        const message = error instanceof Error ? error.message : String(error);
-        appendFileSync(failedFile, `${recipient.userIds.join(' ')},"${message.replace(/"/g, '""')}"\n`);
+        appendFileSync(failedFile, `${recipient.userIds.join(' ')},"${error.message.replace(/\s+/g, ' ').replace(/"/g, '""')}"\n`);
+        progress.tick();
+        return;
       }
+      delivered++;
+      if (recipient.userIds.length) appendFileSync(sentFile, recipient.userIds.map((id) => `${id}\n`).join(''));
       progress.tick();
     }));
     await sleep(Math.max(0, 1000 - (Date.now() - started)));
