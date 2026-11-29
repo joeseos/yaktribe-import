@@ -8,7 +8,9 @@ DROP TABLE IF EXISTS xf_user, xf_node, xf_thread, xf_post, xf_reaction_content, 
 CREATE TABLE xf_user (
   user_id int unsigned PRIMARY KEY,
   username varchar(50) NOT NULL,
-  email varchar(120) NOT NULL DEFAULT ''
+  email varchar(120) NOT NULL DEFAULT '',
+  user_state enum('valid','email_confirm','email_confirm_edit','moderated','email_bounce','rejected','disabled') NOT NULL DEFAULT 'valid',
+  last_activity int unsigned NOT NULL DEFAULT 0
 ) CHARSET utf8mb4;
 
 CREATE TABLE xf_node (
@@ -125,7 +127,7 @@ CREATE TABLE xf_mg_album (
 
 -- Kal's email matches a confirmed Munda Manager account (in another case), Zed's an unconfirmed one.
 -- Mira has an account too but is only mentioned, never posts or likes.
-INSERT INTO xf_user VALUES
+INSERT INTO xf_user (user_id, username, email) VALUES
   (1, 'Admin', 'admin@yak.test'),
   (2, 'Bob', 'bob@yak.test'),
   (45, 'Kal', 'KAL@Example.com'),
