@@ -113,7 +113,7 @@ Before the handover, every member gets an email telling them how to have their a
 - It goes to every member with an address, whatever their mailing settings, most recently active first. Members whose email already bounces on YakTribe are left out, and accounts that share an address get one email.
 - Each run sends at the account's rate, up to what SES allows for the last 24 hours (50,000 a day means about three days for everyone). Then it stops. Run it again the next day and it carries on: sent members are kept in `reports/notify-sent.txt` by user id, and addresses SES refuses as malformed in `reports/notify-failed.csv`. Neither is sent to again.
 - Any other SES error (an unverified sender, sending paused) stops the run with the reason, and keeps what was sent.
-- `--dry-run` counts the recipients and prints the email. `--test you@example.com` sends it once to that address only. `--limit N` caps a run.
+- `--dry-run` counts the recipients and prints the email. `--test you@example.com,friend@example.com` sends it to those addresses only, and nobody is marked as sent. `--limit N` caps a run.
 
 `notify-email.txt` is the email: `Subject: …` on the first line, a blank line, then the text. Blank lines separate paragraphs, and links and email addresses become clickable in the HTML version.
 

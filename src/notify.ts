@@ -9,7 +9,7 @@ import mysql, { type RowDataPacket } from 'mysql2/promise';
 import { escapeHtml } from './bbcode.ts';
 import { Progress } from './progress.ts';
 
-const usage = `Usage: npm run notify -- --email <file> [--dry-run] [--test <address>] [--limit N]
+const usage = `Usage: npm run notify -- --email <file> [--dry-run] [--test <addresses>] [--limit N]
 
 Emails every member with an address (members whose email already bounces on YakTribe
 are left out), most recently active first, one email per address. Each run sends up to
@@ -19,7 +19,7 @@ addresses SES refuses as malformed in notify-failed.csv; neither is sent to agai
 
   --email <file>     The email: "Subject: …" on the first line, a blank line, then the text
   --dry-run          Count who would get it and print the email, send nothing
-  --test <address>   Send the email once to this address only
+  --test <addresses> Send the email only to these addresses, separated by commas (or repeat --test)
   --limit N          Send at most N emails this run
 
 Settings come from the environment or .env:
@@ -80,7 +80,7 @@ async function main() {
     options: {
       email: { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
-      test: { type: 'string' },
+      test: { type: 'string', multiple: true },
       limit: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -101,8 +101,9 @@ async function main() {
     : [])));
 
   let due: Recipient[];
-  if (values.test) {
-    due = [{ email: values.test, userIds: [] }];
+  const testAddresses = (values.test ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean);
+  if (testAddresses.length) {
+    due = testAddresses.map((address) => ({ email: address, userIds: [] }));
   } else {
     const xf = await mysql.createConnection({ uri: env('XF_DATABASE_URL'), charset: 'utf8mb4' });
     const [users] = await xf.query<({ user_id: number; email: string } & RowDataPacket)[]>(
@@ -181,7 +182,7 @@ async function main() {
     const error = stop instanceof Error ? `${stop.name}: ${stop.message}` : String(stop);
     throw new Error(`SES stopped the run (${error}). What was sent is kept; run it again once that is sorted.`);
   }
-  if (!values.test) {
+  if (!testAddresses.length) {
     const remaining = due.length - delivered - rejected;
     console.log(remaining ? `${fmt(remaining)} still to send: run it again in 24 hours.` : 'Everyone has been sent to.');
   }
