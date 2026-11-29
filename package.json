@@ -8,10 +8,12 @@
   "scripts": {
     "import": "node --env-file-if-exists=.env src/cli.ts",
     "images": "node src/images.ts",
+    "notify": "node --env-file-if-exists=.env src/notify.ts",
     "test": "node --test 'test/*.test.ts'",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@aws-sdk/client-sesv2": "^3.1179.0",
     "mysql2": "^3.24.6",
     "pg": "^8.23.1",
     "sharp": "^0.35.5"

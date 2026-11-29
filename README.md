@@ -106,6 +106,19 @@ rclone copy images supabase:users-images/forum/yaktribe --header-upload "Cache-C
 
 Once the files are in place, set `IMAGE_BASE_URL` in `.env` to the bucket's public URL (for example `https://<project>.supabase.co/storage/v1/object/public/users-images/forum/yaktribe`) and run the import. Without it, posts show *[image]* where the images go. Image attachments that a post doesn't place in its text are added below it, as XenForo shows them.
 
+## Emailing members
+
+Before the handover, every member gets an email telling them how to have their account removed. `npm run notify -- --email notify-email.txt` sends it through YakTribe's Amazon SES, using the SES settings in `.env.example`. It reads the members from `XF_DATABASE_URL`, so use the latest dump.
+
+- It goes to every member with an address, whatever their mailing settings, most recently active first. Members whose email already bounces on YakTribe are left out, and accounts that share an address get one email.
+- Each run sends at the account's rate, up to what SES allows for the last 24 hours (50,000 a day means about three days for everyone). Then it stops. Run it again the next day and it carries on: sent members are kept in `reports/notify-sent.txt` by user id, and addresses SES won't take (not a plain ASCII address) in `reports/notify-failed.csv`. Neither is sent to again.
+- Any SES error (an unverified sender, sending paused, an address it refuses) stops the run with the reason and the user id, and keeps what was sent. If one address keeps stopping it, add a line with that user id to `notify-failed.csv`.
+- `--dry-run` counts the recipients and prints the email. `--test you@example.com,friend@example.com` sends it to those addresses only, and nobody is marked as sent. `--limit N` caps a run.
+
+`notify-email.txt` is the email: `Subject: …` on the first line, a blank line, then the text. Blank lines separate paragraphs, and links and email addresses become clickable in the HTML version.
+
+Old addresses bounce, and SES puts an account under review at a 5% bounce rate. Send a first day with `--limit` and check the bounce rate on the SES dashboard before the rest. The sending domain needs DKIM set up in SES.
+
 ## Before a production import
 
 - `sql/import-schema.sql` adds `forum_imported_authors` and an `imported_author_id` column on `forum_threads` and `forum_posts`. The import creates them if they're missing, which is fine on a test database. For production they belong in a Munda Manager migration, together with the app changes that show imported authors and the "Claim YakTribe posts" button.
@@ -114,7 +127,7 @@ Once the files are in place, set `IMAGE_BASE_URL` in `.env` to the bucket's publ
 ## Testing
 
 ```sh
-npm test            # BB code conversion
+npm test            # BB code conversion, mapping and the member email
 npm run typecheck
 ```
 
