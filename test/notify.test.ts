@@ -31,3 +31,10 @@ test('a link holding an address stays one link, and a byte-order mark is ignored
     '<p><a href="https://a.com/?to=x@y.com">https://a.com/?to=x@y.com</a> or <a href="mailto:x@y.com">x@y.com</a></p>',
   );
 });
+
+test('links in quotes or brackets keep a clean address', () => {
+  assert.equal(
+    readEmail('Subject: Hi\n\nSee "https://a.com/x" or <b@c.com>.').html,
+    '<p>See &quot;<a href="https://a.com/x">https://a.com/x</a>&quot; or &lt;<a href="mailto:b@c.com">b@c.com</a>&gt;.</p>',
+  );
+});
