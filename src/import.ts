@@ -478,16 +478,18 @@ export class Importer {
     );
     // An image from a post that isn't imported (a private forum, say) stays out, even when quoted
     const imported = attachments.filter((row) => this.threads.has(row.thread_id));
-    const media = mediaIds.length || albumIds.length
+    // Items by id and whole albums, each only when asked for: album_id 0 means no album
+    const wanted = ([[mediaIds, 'm.media_id IN (?)'], [albumIds, 'm.album_id IN (?)']] as const).filter(([ids]) => ids.length);
+    const media = wanted.length
       ? await this.xfRows<ImageRow & { media_id: number; album_id: number }>(
         `SELECT ${IMAGE_COLUMNS}, m.media_id, m.album_id FROM ${this.t('mg_media_item')} m
          JOIN ${this.t('attachment')} a ON a.content_type = 'xfmg_media' AND a.content_id = m.media_id
          JOIN ${this.t('attachment_data')} d ON d.data_id = a.data_id
          LEFT JOIN ${this.t('mg_album')} al ON al.album_id = m.album_id
-         WHERE (m.media_id IN (?) OR al.album_id IN (?)) AND m.media_state = 'visible' AND m.media_type = 'image' AND d.width > 0
+         WHERE (${wanted.map(([, where]) => where).join(' OR ')}) AND m.media_state = 'visible' AND m.media_type = 'image' AND d.width > 0
            AND (m.album_id = 0 OR (al.album_state = 'visible' AND al.view_privacy IN ('public', 'inherit')))
-         ORDER BY a.attachment_id`,
-        [mediaIds.length ? mediaIds : [0], albumIds.length ? albumIds : [0]],
+         ORDER BY m.media_id, a.attachment_id`,
+        wanted.map(([ids]) => ids),
       )
       : [];
     const byPost = new Map<number, number[]>();

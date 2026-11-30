@@ -157,7 +157,7 @@ INSERT INTO xf_post VALUES
   (12, 7, 46, 'Zed', 1600000600, 'Waiting for approval', 'moderated', 2, 0),
   (20, 8, 45, 'Kal', 1600100000, '[LIST]\n[*]Territories\n[*]Skills\n[/LIST]', 'visible', 0, 0),
   (21, 8, 1, 'Admin', 1600100100,
-    'Like this report: https://yaktribe.games/community/posts/11/ cc [USER=47]@Mira[/USER]\n[GALLERY=media, 12][/GALLERY] [GALLERY=media, 13][/GALLERY] [GALLERY=album, 4][/GALLERY] [ATTACH]8[/ATTACH]',
+    'Like this report: https://yaktribe.games/community/posts/11/ cc [USER=47]@Mira[/USER]\n[GALLERY=media, 12][/GALLERY] [GALLERY=media, 13][/GALLERY] [GALLERY=album, 4][/GALLERY] [GALLERY=album, 3][/GALLERY] [ATTACH]8[/ATTACH]',
     'visible', 1, 0),
   (30, 12, 2, 'Bob', 1600500000, 'Deleted', 'deleted', 0, 0),
   (40, 13, 0, 'Visitor', 1600600000, 'Posted as a guest', 'visible', 0, 0),
