@@ -9,6 +9,7 @@ const resolver: Resolver = {
   mention: (id) => (id === 45 ? { profileId: PROFILE } : null),
   attachment: (id) => (id === 5 ? { src: 'https://img.test/attachments/5.webp' } : id === 6 ? { src: null } : null),
   galleryMedia: (id) => (id === 12 ? { src: 'https://img.test/attachments/80.webp' } : null),
+  galleryAlbum: (id) => (id === 4 ? [{ src: 'https://img.test/attachments/81.webp' }, { src: 'https://img.test/attachments/82.webp' }] : []),
 };
 const html = (message: string, stats = emptyStats()) => bbcodeToHtml(message, resolver, stats);
 
@@ -83,14 +84,21 @@ test('image attachments show from the bucket, other attachments are dropped', ()
   assert.equal(stats.attachmentsDropped, 1);
 });
 
-test('public gallery images show from the bucket, albums and other items are dropped', () => {
+test('public gallery images and albums show from the bucket, other items are dropped', () => {
   const stats = emptyStats();
   assert.equal(html('[GALLERY=media, 12][/GALLERY]', stats), '<p><img src="https://img.test/attachments/80.webp" alt=""></p>');
   assert.equal(html('[GALLERY=media, 13][/GALLERY]', stats), '<p><em>[gallery item not migrated]</em></p>');
+  assert.equal(
+    html('[GALLERY=album, 4][/GALLERY]', stats),
+    '<p><img src="https://img.test/attachments/81.webp" alt=""> <img src="https://img.test/attachments/82.webp" alt=""></p>',
+  );
   assert.equal(html('[GALLERY=album, 12][/GALLERY]', stats), '<p><em>[gallery item not migrated]</em></p>');
-  assert.equal(stats.imagesLinked, 1);
+  assert.equal(stats.imagesLinked, 3);
   assert.equal(stats.galleryDropped, 2);
   assert.deepEqual(stats.unknownTags, {});
+  const refs = collectRefs(parse('[GALLERY=media, 12][/GALLERY] [GALLERY=album, 4][/GALLERY]', emptyStats()));
+  assert.deepEqual([...refs.mediaIds], [12]);
+  assert.deepEqual([...refs.albumIds], [4]);
 });
 
 test('[IMG] of a YakTribe gallery item or attachment shows from the bucket like an embed', () => {

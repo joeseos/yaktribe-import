@@ -15,9 +15,9 @@ Everything runs in one transaction. A failure, or a `--dry-run`, leaves Munda Ma
 | Post authors and Like-givers | `forum_imported_authors`, linked to a Munda Manager profile when the email matches a confirmed account |
 | Likes (reaction 1) | `forum_post_likes` for matched accounts. The rest wait in `yaktribe.pending_likes` until the person claims their YakTribe posts. `like_count` counts both |
 | The forum, its tags and its prefix, through `mapping.csv` | `forum_tags` and `forum_thread_tags` |
-| Image attachments of imported posts, and public gallery images the posts embed with `[GALLERY]` | Images from the image bucket, plus a list of the files to copy there (see [Images](#images)) |
+| Image attachments of imported posts, and public gallery images and albums the posts embed with `[GALLERY]` | Images from the image bucket, plus a list of the files to copy there (see [Images](#images)) |
 
-It leaves out edit history, private messages, permissions, other reactions, and file attachments, which become *[attachment not migrated]*. Gallery albums and private or members-only gallery items become *[gallery item not migrated]*. https images stay as hotlinked images; http images become links. Links to YakTribe threads and posts that were imported point at their new pages. A thread's poll becomes its final results, as text at the end of the opening post.
+It leaves out edit history, private messages, permissions, other reactions, and file attachments, which become *[attachment not migrated]*. An embedded gallery album shows every public image in it, since Munda Manager has no albums. Private or members-only gallery items and albums become *[gallery item not migrated]*. https images stay as hotlinked images; http images become links. Links to YakTribe threads and posts that were imported point at their new pages. A thread's poll becomes its final results, as text at the end of the opening post.
 
 ## Mapping
 
