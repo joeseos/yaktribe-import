@@ -108,11 +108,11 @@ Once the files are in place, set `IMAGE_BASE_URL` in `.env` to the bucket's publ
 
 ## Emailing members
 
-Before the handover, every member gets an email telling them how to have their account removed. `npm run notify -- --email notify-email.txt` sends it through YakTribe's Amazon SES, using the SES settings in `.env.example`. It reads the members from `XF_DATABASE_URL`, so use the latest dump.
+Before the handover, every member gets an email telling them how to have their account removed. `npm run notify -- --email notify-email.txt` sends it through YakTribe's Amazon SES over SMTP, using the SES settings in `.env.example`. It reads the members from `XF_DATABASE_URL`, so use the latest dump.
 
 - It goes to every member with an address, whatever their mailing settings, most recently active first. Members whose email already bounces on YakTribe are left out, and accounts that share an address get one email.
-- Each run sends at the account's rate, up to what SES allows for the last 24 hours (50,000 a day means about three days for everyone). Then it stops. Run it again the next day and it carries on: sent members are kept in `reports/notify-sent.txt` by user id, and addresses SES won't take (not a plain ASCII address) in `reports/notify-failed.csv`. Neither is sent to again.
-- Any SES error (an unverified sender, sending paused, an address it refuses) stops the run with the reason and the user id, and keeps what was sent. If one address keeps stopping it, add a line with that user id to `notify-failed.csv`.
+- Each run sends at `SES_RATE` a second, up to `SES_DAILY_LIMIT` minus what it sent in the last 24 hours (50,000 a day means about three days for everyone). Set both to the account's limits from the SES dashboard. Then it stops. Run it again the next day and it carries on: sent members are kept in `reports/notify-sent.txt` by user id with the time, and addresses SES won't take (not a plain ASCII address) in `reports/notify-failed.csv`. Neither is sent to again.
+- A throttling reply or dropped connection is tried twice more. Any other SES error (wrong credentials, an unverified sender, sending paused, an address it refuses) stops the run with the reason and the user id, and keeps what was sent. If one address keeps stopping it, add a line with that user id to `notify-failed.csv`.
 - `--dry-run` counts the recipients and prints the email. `--test you@example.com,friend@example.com` sends it to those addresses only, and nobody is marked as sent. `--limit N` caps a run.
 
 `notify-email.txt` is the email: `Subject: …` on the first line, a blank line, then the text. Blank lines separate paragraphs, and links and email addresses become clickable in the HTML version.

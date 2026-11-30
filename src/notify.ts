@@ -1,11 +1,11 @@
-// Sends one email to every YakTribe member through Amazon SES, at the account's send
-// rate and up to its 24-hour quota. Run it again the next day and it carries on with
-// the members not sent to yet.
+// Sends one email to every YakTribe member through Amazon SES's SMTP interface, at a set
+// rate and up to a daily limit. Run it again the next day and it carries on with the
+// members not sent to yet.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { GetAccountCommand, SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
+import nodemailer from 'nodemailer';
 import { escapeHtml } from './bbcode.ts';
 import { Progress } from './progress.ts';
 
@@ -13,10 +13,10 @@ const usage = `Usage: npm run notify -- --email <file> [--dry-run] [--test <addr
 
 Emails every member with an address (members whose email already bounces on YakTribe
 are left out), most recently active first, one email per address. Each run sends up to
-what SES allows for the last 24 hours, so run it once a day until it says everyone has
-been sent to. Who was sent to is kept in <REPORT_DIR>/notify-sent.txt by user id, and
-addresses SES won't take in notify-failed.csv; neither is sent to again. Any SES error
-stops the run.
+the daily limit, counting what was sent in the last 24 hours, so run it once a day until
+it says everyone has been sent to. Who was sent to, and when, is kept in
+<REPORT_DIR>/notify-sent.txt by user id, and addresses SES won't take in
+notify-failed.csv; neither is sent to again. Any SES error stops the run.
 
   --email <file>     The email: "Subject: …" on the first line, a blank line, then the text
   --dry-run          Count who would get it and print the email, send nothing
@@ -25,9 +25,11 @@ stops the run.
 
 Settings come from the environment or .env:
   XF_DATABASE_URL, XF_TABLE_PREFIX, REPORT_DIR   as for the import
-  AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY        the SES user's access key
-  AWS_REGION                                      the SES account's region, for example eu-west-1
-  SES_FROM                                        for example "YakTribe <admin@yaktribe.games>"`;
+  SMTP_USER, SMTP_PASSWORD   the SES SMTP credentials
+  SES_REGION                 the SES account's region, for example eu-west-1
+  SES_FROM                   for example "YakTribe <admin@yaktribe.games>"
+  SES_DAILY_LIMIT            the account's 24-hour quota, default 50000
+  SES_RATE                   the account's emails a second, default 14`;
 
 /** What SES takes as a recipient: plain ASCII, one @, a dotted domain. Others are listed and never sent. */
 const SENDABLE = /^[!#-'*+\-/-9=?A-Z^-~]+(?:\.[!#-'*+\-/-9=?A-Z^-~]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
@@ -73,6 +75,14 @@ function env(name: string): string {
   return value;
 }
 
+function setting(name: string, fallback: number): number {
+  const value = process.env[name] || String(fallback);
+  if (!/^[1-9]\d*$/.test(value)) throw new Error(`${name} must be a whole number above 0`);
+  return Number(value);
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+const ATTEMPTS = 3;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const fmt = (n: number) => n.toLocaleString('en-US');
 
@@ -98,10 +108,11 @@ async function main() {
   const reportDir = process.env.REPORT_DIR || 'reports';
   const sentFile = join(reportDir, 'notify-sent.txt');
   const failedFile = join(reportDir, 'notify-failed.csv');
-  // Sent, or an address SES won't take: user ids at the start of each line
-  const done = new Set([sentFile, failedFile].flatMap((file) => (existsSync(file)
-    ? readFileSync(file, 'utf8').split('\n').flatMap((line) => line.split(',')[0].split(' ').filter(Boolean).map(Number))
-    : [])));
+  // One line per email: the user ids it went to (none for a test), then when
+  const lines = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
+  const ids = (line: string) => line.split(',')[0].split(' ').filter(Boolean).map(Number);
+  const sentLines = lines(sentFile);
+  const done = new Set([...sentLines, ...lines(failedFile)].flatMap(ids));
 
   let due: Recipient[];
   const testAddresses = (values.test ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean);
@@ -135,22 +146,41 @@ async function main() {
     return;
   }
 
-  // More retries than the SDK's 3, so a passing network or throttling error doesn't end a day's run
-  const ses = new SESv2Client({ region: env('AWS_REGION'), maxAttempts: 6 });
-  const { SendQuota: quota } = await ses.send(new GetAccountCommand({}));
-  // -1 means no daily limit
-  const max = quota?.Max24HourSend ?? 0;
-  const left = max < 0 ? Infinity : Math.max(0, Math.floor(max - (quota?.SentLast24Hours ?? 0)));
-  const rate = Math.max(1, Math.floor(quota?.MaxSendRate ?? 1));
+  const rate = setting('SES_RATE', 14);
+  const since = Date.now() - DAY;
+  const sentToday = sentLines.filter((line) => Date.parse(line.split(',')[1]) > since).length;
+  const left = Math.max(0, setting('SES_DAILY_LIMIT', 50_000) - sentToday);
   const batch = due.slice(0, Math.min(left, limit));
   if (!batch.length) {
-    console.log('The SES quota for the last 24 hours is used up. Run it again later.');
+    console.log(`The daily limit is used up: ${fmt(sentToday)} sent in the last 24 hours. Run it again later.`);
     return;
   }
-  console.log(`SES allows ${left === Infinity ? 'any number' : fmt(left)} more in the last 24 hours, ${rate} a second. Sending ${fmt(batch.length)}.`);
+
+  const smtp = nodemailer.createTransport({
+    host: `email-smtp.${env('SES_REGION')}.amazonaws.com`,
+    port: 587,
+    requireTLS: true,
+    auth: { user: env('SMTP_USER'), pass: env('SMTP_PASSWORD') },
+    pool: true,
+    maxConnections: Math.min(rate, 10),
+  });
+  await smtp.verify();
+  console.log(`${fmt(left)} more allowed in the last 24 hours, at ${rate} a second. Sending ${fmt(batch.length)}.`);
 
   mkdirSync(reportDir, { recursive: true });
   const from = env('SES_FROM');
+  /** A 4xx reply (throttling) or a dropped connection is tried again; a 5xx reply isn't. */
+  const send = async (to: string) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await smtp.sendMail({ from, to, subject: email.subject, text: email.text, html: email.html });
+      } catch (error) {
+        const code = (error as { responseCode?: number }).responseCode;
+        if (attempt >= ATTEMPTS || (code !== undefined && code >= 500)) throw error;
+        await sleep(2000 * attempt);
+      }
+    }
+  };
   const progress = new Progress('Emails', batch.length);
   let delivered = 0;
   let stop = null as { error: unknown; recipient: Recipient } | null;
@@ -158,32 +188,24 @@ async function main() {
     const started = Date.now();
     await Promise.all(batch.slice(i, i + rate).map(async (recipient) => {
       try {
-        await ses.send(new SendEmailCommand({
-          FromEmailAddress: from,
-          Destination: { ToAddresses: [recipient.email] },
-          Content: {
-            Simple: {
-              Subject: { Data: email.subject, Charset: 'UTF-8' },
-              Body: { Text: { Data: email.text, Charset: 'UTF-8' }, Html: { Data: email.html, Charset: 'UTF-8' } },
-            },
-          },
-        }));
+        await send(recipient.email);
       } catch (error) {
         stop ??= { error, recipient };
         return;
       }
       delivered++;
-      if (recipient.userIds.length) appendFileSync(sentFile, recipient.userIds.map((id) => `${id}\n`).join(''));
+      appendFileSync(sentFile, `${recipient.userIds.join(' ')},${new Date().toISOString()}\n`);
       progress.tick();
     }));
     await sleep(Math.max(0, 1000 - (Date.now() - started)));
   }
   progress.finish();
+  smtp.close();
 
   console.log(`Sent ${fmt(delivered)}.`);
   if (stop) {
     const { error, recipient } = stop;
-    const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`SES stopped the run at user ${recipient.userIds.join(', ') || recipient.email} (${reason}). What was sent is kept; run it again once that is sorted.`);
   }
   if (!testAddresses.length) {
