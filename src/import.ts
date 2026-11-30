@@ -466,8 +466,8 @@ export class Importer {
     return { src: this.options.imageBaseUrl ? `${this.options.imageBaseUrl}/${name}` : null };
   }
 
-  /** Images attached to imported posts (shown inline or below the post) and the public gallery images posts embed. */
-  private async imagesFor(postIds: number[], attachmentIds: number[], mediaIds: number[]) {
+  /** Images attached to imported posts (shown inline or below the post) and the public gallery images and albums posts embed. */
+  private async imagesFor(postIds: number[], attachmentIds: number[], mediaIds: number[], albumIds: number[]) {
     const attachments = await this.xfRows<ImageRow & { post_id: number; thread_id: number }>(
       `SELECT ${IMAGE_COLUMNS}, a.content_id AS post_id, p.thread_id FROM ${this.t('attachment')} a
        JOIN ${this.t('attachment_data')} d ON d.data_id = a.data_id
@@ -478,24 +478,31 @@ export class Importer {
     );
     // An image from a post that isn't imported (a private forum, say) stays out, even when quoted
     const imported = attachments.filter((row) => this.threads.has(row.thread_id));
-    const media = mediaIds.length
-      ? await this.xfRows<ImageRow & { media_id: number }>(
-        `SELECT ${IMAGE_COLUMNS}, m.media_id FROM ${this.t('mg_media_item')} m
+    // Items by id and whole albums, each only when asked for: album_id 0 means no album
+    const wanted = ([[mediaIds, 'm.media_id IN (?)'], [albumIds, 'm.album_id IN (?)']] as const).filter(([ids]) => ids.length);
+    const media = wanted.length
+      ? await this.xfRows<ImageRow & { media_id: number; album_id: number }>(
+        `SELECT ${IMAGE_COLUMNS}, m.media_id, m.album_id FROM ${this.t('mg_media_item')} m
          JOIN ${this.t('attachment')} a ON a.content_type = 'xfmg_media' AND a.content_id = m.media_id
          JOIN ${this.t('attachment_data')} d ON d.data_id = a.data_id
          LEFT JOIN ${this.t('mg_album')} al ON al.album_id = m.album_id
-         WHERE m.media_id IN (?) AND m.media_state = 'visible' AND m.media_type = 'image' AND d.width > 0
+         WHERE (${wanted.map(([, where]) => where).join(' OR ')}) AND m.media_state = 'visible' AND m.media_type = 'image' AND d.width > 0
            AND (m.album_id = 0 OR (al.album_state = 'visible' AND al.view_privacy IN ('public', 'inherit')))
-         ORDER BY a.attachment_id`,
-        [mediaIds],
+         ORDER BY m.media_id, a.attachment_id`,
+        wanted.map(([ids]) => ids),
       )
       : [];
     const byPost = new Map<number, number[]>();
     for (const row of imported) byPost.set(row.post_id, [...(byPost.get(row.post_id) ?? []), row.attachment_id]);
-    // An item's file is its first attachment
+    // An item's file is its first attachment; an album's items come in the order they were added
     const byMedia = new Map<number, ImageRow>();
-    for (const row of media) if (!byMedia.has(row.media_id)) byMedia.set(row.media_id, row);
-    return { attachments: new Map(imported.map((row) => [row.attachment_id, row])), media: byMedia, byPost };
+    const byAlbum = new Map<number, number[]>();
+    for (const row of media) {
+      if (byMedia.has(row.media_id)) continue;
+      byMedia.set(row.media_id, row);
+      if (row.album_id) byAlbum.set(row.album_id, [...(byAlbum.get(row.album_id) ?? []), row.media_id]);
+    }
+    return { attachments: new Map(imported.map((row) => [row.attachment_id, row])), media: byMedia, albums: byAlbum, byPost };
   }
 
   private async resolverFor(refsByPost: ReturnType<typeof emptyRefs>[], postIds: number[]) {
@@ -519,7 +526,11 @@ export class Importer {
       const profiles = await this.matchProfiles(users);
       for (const id of unknown) this.mentioned.set(id, profiles.get(id) ?? null);
     }
-    const images = await this.imagesFor(postIds, [...refs.attachmentIds], [...refs.mediaIds]);
+    const images = await this.imagesFor(postIds, [...refs.attachmentIds], [...refs.mediaIds], [...refs.albumIds]);
+    const galleryMedia = (id: number) => {
+      const row = images.media.get(id);
+      return row ? this.image(row, `https://yaktribe.games/community/media/${id}/full`) : null;
+    };
     const resolver: Resolver = {
       postHref: (id) => postHrefs.get(id) ?? null,
       threadHref: (id) => this.threads.get(id)?.path ?? null,
@@ -531,10 +542,8 @@ export class Importer {
         const row = images.attachments.get(id);
         return row ? this.image(row, `https://yaktribe.games/community/attachments/${id}/`) : null;
       },
-      galleryMedia: (id) => {
-        const row = images.media.get(id);
-        return row ? this.image(row, `https://yaktribe.games/community/media/${id}/full`) : null;
-      },
+      galleryMedia,
+      galleryAlbum: (id) => (images.albums.get(id) ?? []).map((mediaId) => galleryMedia(mediaId)!),
     };
     return { resolver, attachmentsByPost: images.byPost };
   }

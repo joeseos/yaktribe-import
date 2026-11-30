@@ -21,6 +21,8 @@ export interface Resolver {
   attachment(attachmentId: number): Image | null;
   /** A public gallery image, or null if the item is private, members-only, not an image or gone. */
   galleryMedia(mediaId: number): Image | null;
+  /** The public gallery images in an album, none if the album is private, members-only or gone. */
+  galleryAlbum(albumId: number): Image[];
 }
 
 export interface Image {
@@ -32,7 +34,7 @@ export interface ConvertStats {
   /** Tags converted with something lost, e.g. [COLOR] keeps its text but not the colour. */
   lossyTags: Record<string, number>;
   attachmentsDropped: number;
-  /** [GALLERY] embeds of albums and of items that aren't public images */
+  /** [GALLERY] embeds of items that aren't public images, and of albums with none */
   galleryDropped: number;
   /** Attachment and gallery images that point at the image bucket */
   imagesLinked: number;
@@ -143,10 +145,10 @@ export function imageHtml(image: Image, alt = ''): string {
   return image.src ? `<img src="${escapeHtml(image.src)}" alt="${escapeHtml(alt)}">` : '<em>[image]</em>';
 }
 
-/** The gallery item a [GALLERY=media, 123] embed shows; albums and other options give null. */
-function galleryMediaId(node: TagNode): number | null {
-  const media = /^\s*media\s*,\s*(\d+)\s*$/i.exec(node.option ?? '');
-  return media ? Number(media[1]) : null;
+/** The gallery item or album a [GALLERY=media, 123] or [GALLERY=album, 45] embed shows; other options give null. */
+function galleryEmbed(node: TagNode): { album: boolean; id: number } | null {
+  const embed = /^\s*(media|album)\s*,\s*(\d+)\s*$/i.exec(node.option ?? '');
+  return embed ? { album: embed[1].toLowerCase() === 'album', id: Number(embed[2]) } : null;
 }
 
 export function escapeHtml(text: string): string {
@@ -237,7 +239,7 @@ function rawText(node: TagNode): string {
 export function emptyRefs() {
   return {
     postIds: new Set<number>(), threadIds: new Set<number>(), userIds: new Set<number>(),
-    attachmentIds: new Set<number>(), mediaIds: new Set<number>(),
+    attachmentIds: new Set<number>(), mediaIds: new Set<number>(), albumIds: new Set<number>(),
   };
 }
 
@@ -261,8 +263,8 @@ export function collectRefs(nodes: Node[], refs = emptyRefs()) {
     if (node.name === 'url') addLink(node.option ?? rawText(node));
     if (node.name === 'attach' && /^\s*\d+\s*$/.test(rawText(node))) refs.attachmentIds.add(Number(rawText(node)));
     if (node.name === 'gallery') {
-      const mediaId = galleryMediaId(node);
-      if (mediaId) refs.mediaIds.add(mediaId);
+      const embed = galleryEmbed(node);
+      if (embed) (embed.album ? refs.albumIds : refs.mediaIds).add(embed.id);
     }
     if (node.name === 'img') {
       const image = yaktribeImage(rawText(node));
@@ -384,9 +386,11 @@ class Renderer {
         return '<em>[attachment not migrated]</em>';
       }
       case 'gallery': {
-        const mediaId = galleryMediaId(node);
-        const image = mediaId ? this.resolver.galleryMedia(mediaId) : null;
-        if (image) return this.image(image);
+        const embed = galleryEmbed(node);
+        // Munda Manager has no albums, so an album shows all its images
+        const images = !embed ? [] : embed.album ? this.resolver.galleryAlbum(embed.id)
+          : [this.resolver.galleryMedia(embed.id)].filter((image) => image !== null);
+        if (images.length) return images.map((image) => this.image(image)).join(' ');
         this.stats.galleryDropped++;
         return '<em>[gallery item not migrated]</em>';
       }
