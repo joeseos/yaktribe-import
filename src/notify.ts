@@ -75,8 +75,7 @@ function env(name: string): string {
   return value;
 }
 
-function setting(name: string, fallback: number): number {
-  const value = process.env[name] || String(fallback);
+function positive(name: string, value: string): number {
   if (!/^[1-9]\d*$/.test(value)) throw new Error(`${name} must be a whole number above 0`);
   return Number(value);
 }
@@ -101,8 +100,7 @@ async function main() {
     if (!values.help) process.exitCode = 1;
     return;
   }
-  if (values.limit !== undefined && !/^[1-9]\d*$/.test(values.limit)) throw new Error('--limit must be a whole number above 0');
-  const limit = values.limit ? Number(values.limit) : Infinity;
+  const limit = values.limit === undefined ? Infinity : positive('--limit', values.limit);
   const email = readEmail(readFileSync(values.email, 'utf8'));
 
   const reportDir = process.env.REPORT_DIR || 'reports';
@@ -146,10 +144,11 @@ async function main() {
     return;
   }
 
-  const rate = setting('SES_RATE', 14);
+  const rate = positive('SES_RATE', process.env.SES_RATE || '14');
   const since = Date.now() - DAY;
   const sentToday = sentLines.filter((line) => Date.parse(line.split(',')[1]) > since).length;
-  const left = Math.max(0, setting('SES_DAILY_LIMIT', 50_000) - sentToday);
+  const dailyLimit = positive('SES_DAILY_LIMIT', process.env.SES_DAILY_LIMIT || '50000');
+  const left = Math.max(0, dailyLimit - sentToday);
   const batch = due.slice(0, Math.min(left, limit));
   if (!batch.length) {
     console.log(`The daily limit is used up: ${fmt(sentToday)} sent in the last 24 hours. Run it again later.`);
@@ -164,53 +163,57 @@ async function main() {
     pool: true,
     maxConnections: Math.min(rate, 10),
   });
-  await smtp.verify();
-  console.log(`${fmt(left)} more allowed in the last 24 hours, at ${rate} a second. Sending ${fmt(batch.length)}.`);
+  try {
+    await smtp.verify();
+    console.log(`Sent ${fmt(sentToday)} in the last 24 hours, ${fmt(left)} left of SES_DAILY_LIMIT ${fmt(dailyLimit)}, at ${rate} a second. Sending ${fmt(batch.length)}.`);
 
-  mkdirSync(reportDir, { recursive: true });
-  const from = env('SES_FROM');
-  /** A 4xx reply (throttling) or a dropped connection is tried again; a 5xx reply isn't. */
-  const send = async (to: string) => {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await smtp.sendMail({ from, to, subject: email.subject, text: email.text, html: email.html });
-      } catch (error) {
-        const code = (error as { responseCode?: number }).responseCode;
-        if (attempt >= ATTEMPTS || (code !== undefined && code >= 500)) throw error;
-        await sleep(2000 * attempt);
+    mkdirSync(reportDir, { recursive: true });
+    const from = env('SES_FROM');
+    /** A 4xx reply (throttling) is tried again. Anything else isn't: a dropped connection may already have sent it. */
+    const send = async (to: string) => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await smtp.sendMail({ from, to, subject: email.subject, text: email.text, html: email.html });
+        } catch (error) {
+          const code = (error as { responseCode?: number }).responseCode;
+          if (attempt >= ATTEMPTS || !code || code >= 500) throw error;
+          await sleep(2000 * attempt);
+        }
       }
+    };
+    const progress = new Progress('Emails', batch.length);
+    let delivered = 0;
+    let stop = null as { error: unknown; recipient: Recipient } | null;
+    for (let i = 0; i < batch.length && !stop; i += rate) {
+      const started = Date.now();
+      await Promise.all(batch.slice(i, i + rate).map(async (recipient) => {
+        try {
+          await send(recipient.email);
+        } catch (error) {
+          stop ??= { error, recipient };
+          return;
+        }
+        delivered++;
+        appendFileSync(sentFile, `${recipient.userIds.join(' ')},${new Date().toISOString()}\n`);
+        progress.tick();
+      }));
+      await sleep(Math.max(0, 1000 - (Date.now() - started)));
     }
-  };
-  const progress = new Progress('Emails', batch.length);
-  let delivered = 0;
-  let stop = null as { error: unknown; recipient: Recipient } | null;
-  for (let i = 0; i < batch.length && !stop; i += rate) {
-    const started = Date.now();
-    await Promise.all(batch.slice(i, i + rate).map(async (recipient) => {
-      try {
-        await send(recipient.email);
-      } catch (error) {
-        stop ??= { error, recipient };
-        return;
-      }
-      delivered++;
-      appendFileSync(sentFile, `${recipient.userIds.join(' ')},${new Date().toISOString()}\n`);
-      progress.tick();
-    }));
-    await sleep(Math.max(0, 1000 - (Date.now() - started)));
-  }
-  progress.finish();
-  smtp.close();
+    progress.finish();
 
-  console.log(`Sent ${fmt(delivered)}.`);
-  if (stop) {
-    const { error, recipient } = stop;
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`SES stopped the run at user ${recipient.userIds.join(', ') || recipient.email} (${reason}). What was sent is kept; run it again once that is sorted.`);
-  }
-  if (!testAddresses.length) {
-    const remaining = due.length - delivered;
-    console.log(remaining ? `${fmt(remaining)} still to send: run it again in 24 hours.` : 'Everyone has been sent to.');
+    console.log(`Sent ${fmt(delivered)}.`);
+    if (stop) {
+      const { error, recipient } = stop;
+      const code = (error as { code?: string }).code;
+      const reason = error instanceof Error ? `${code ? `${code}: ` : ''}${error.message}` : String(error);
+      throw new Error(`SES stopped the run at user ${recipient.userIds.join(', ') || recipient.email} (${reason}). What was sent is kept; run it again once that is sorted.`);
+    }
+    if (!testAddresses.length) {
+      const remaining = due.length - delivered;
+      console.log(remaining ? `${fmt(remaining)} still to send: run it again in 24 hours.` : 'Everyone has been sent to.');
+    }
+  } finally {
+    smtp.close();
   }
 }
 
