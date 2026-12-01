@@ -152,11 +152,12 @@ export class Importer {
     return chunks([...this.threads.keys()], this.options.batchSize);
   }
 
-  /** Runs every step in one transaction: a failure, or a dry run, leaves Munda Manager as it was. */
+  /** Runs every step in one transaction: a failure, or a dry run, leaves Munda Manager as it was (apart from the import's own tables). */
   async run(dryRun: boolean) {
+    // On its own, before the transaction: its policy statements lock forum_imported_authors against reads until commit
+    await this.pg.query(readFileSync(new URL('../sql/import-schema.sql', import.meta.url), 'utf8'));
     await this.pg.query('BEGIN');
     try {
-      await this.pg.query(readFileSync(new URL('../sql/import-schema.sql', import.meta.url), 'utf8'));
       for (const table of TRIGGER_TABLES) await this.pg.query(`ALTER TABLE public.${table} DISABLE TRIGGER USER`);
 
       await this.checkForums();

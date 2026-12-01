@@ -4,7 +4,7 @@ Imports the YakTribe XenForo 2 forum into the Munda Manager forum.
 
 It's a command-line tool. It reads a MariaDB/MySQL copy of the XenForo database and writes straight to a Munda Manager Postgres database. It shows progress for each step, and at the end it writes a report (HTML and JSON) listing what was read, written and skipped, and why.
 
-Everything runs in one transaction. A failure, or a `--dry-run`, leaves Munda Manager as it was. Running it again replaces the previous import rather than adding to it, and the threads get new numbers.
+Everything runs in one transaction. A failure, or a `--dry-run`, leaves Munda Manager as it was, except that the import's own tables (`sql/import-schema.sql`) are created first if they're missing. Running it again replaces the previous import rather than adding to it, and the threads get new numbers.
 
 ## What it imports
 
