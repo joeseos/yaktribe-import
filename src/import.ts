@@ -128,8 +128,6 @@ export class Importer {
   private readonly threads = new Map<number, ThreadInfo>();
   private readonly authors = new Map<number, Author>();
   private readonly guests = new Map<string, string>();
-  /** Profiles of mentioned users who neither posted nor liked in the imported threads */
-  private readonly mentioned = new Map<number, string | null>();
   /** The image manifest: every attachment and gallery image the imported posts show, by attachment id */
   readonly images = new Map<number, ImageFile>();
 
@@ -513,15 +511,6 @@ export class Importer {
     );
     const postHrefs = new Map(posts.map((post) => [post.xf_post_id, postHref(post.path, post.post_number)]));
 
-    const unknown = [...refs.userIds].filter((id) => !this.authors.has(id) && !this.mentioned.has(id));
-    if (unknown.length) {
-      const users = await this.xfRows<{ user_id: number; email: string }>(
-        `SELECT user_id, email FROM ${this.t('user')} WHERE user_id IN (?)`,
-        [unknown],
-      );
-      const profiles = await this.matchProfiles(users);
-      for (const id of unknown) this.mentioned.set(id, profiles.get(id) ?? null);
-    }
     const images = await this.imagesFor(postIds, [...refs.attachmentIds], [...refs.mediaIds], [...refs.albumIds]);
     const galleryMedia = (id: number) => {
       const row = images.media.get(id);
@@ -530,8 +519,9 @@ export class Importer {
     const resolver: Resolver = {
       postHref: (id) => postHrefs.get(id) ?? null,
       threadHref: (id) => this.threads.get(id)?.path ?? null,
+      // Only authors are linked: anyone else's account isn't part of the import
       mention: (id) => {
-        const profileId = this.authors.has(id) ? this.authors.get(id)!.profileId : this.mentioned.get(id);
+        const profileId = this.authors.get(id)?.profileId;
         return profileId ? { profileId } : null;
       },
       attachment: (id) => {

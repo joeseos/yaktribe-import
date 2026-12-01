@@ -15,7 +15,7 @@ export interface Resolver {
   /** Path of the page a post is on, with #post-N, or null if the post wasn't imported. */
   postHref(xfPostId: number): string | null;
   threadHref(xfThreadId: number): string | null;
-  /** The Munda Manager profile a XenForo user claimed, for a mention link. */
+  /** The Munda Manager profile of an imported author, for a mention link. */
   mention(xfUserId: number): { profileId: string } | null;
   /** An image attached to an imported post, or null if it isn't one. `src` is null until the bucket's URL is set. */
   attachment(attachmentId: number): Image | null;
@@ -238,7 +238,7 @@ function rawText(node: TagNode): string {
 
 export function emptyRefs() {
   return {
-    postIds: new Set<number>(), threadIds: new Set<number>(), userIds: new Set<number>(),
+    postIds: new Set<number>(), threadIds: new Set<number>(),
     attachmentIds: new Set<number>(), mediaIds: new Set<number>(), albumIds: new Set<number>(),
   };
 }
@@ -259,7 +259,6 @@ export function collectRefs(nodes: Node[], refs = emptyRefs()) {
       const post = node.option && /post:\s*(\d+)/i.exec(node.option);
       if (post) refs.postIds.add(Number(post[1]));
     }
-    if (node.name === 'user' && node.option && /^\d+$/.test(node.option)) refs.userIds.add(Number(node.option));
     if (node.name === 'url') addLink(node.option ?? rawText(node));
     if (node.name === 'attach' && /^\s*\d+\s*$/.test(rawText(node))) refs.attachmentIds.add(Number(rawText(node)));
     if (node.name === 'gallery') {
