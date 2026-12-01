@@ -158,7 +158,7 @@ test('an unclosed raw tag stays as text', () => {
   assert.equal(html('İ [ICODE]x[/icode] y'), '<p>İ <code>x</code> y</p>');
 });
 
-test('collectRefs finds quoted posts, mentions, YakTribe links and images', () => {
+test('collectRefs finds quoted posts, YakTribe links and images', () => {
   const refs = collectRefs(
     parse('[quote="A, post: 10"]x[/quote][user=45]@K[/user] https://yaktribe.games/community/posts/99/ [url=https://yaktribe.games/community/threads/x.7/]t[/url] https://yaktribe.games/community/threads/x.7/post-150 [ATTACH]5[/ATTACH] [GALLERY=media, 12][/GALLERY] [GALLERY=album, 3][/GALLERY]', emptyStats()),
   );
@@ -166,7 +166,6 @@ test('collectRefs finds quoted posts, mentions, YakTribe links and images', () =
   assert.deepEqual([...refs.mediaIds], [12]);
   assert.deepEqual([...refs.postIds].sort((a, b) => a - b), [10, 99, 150]);
   assert.deepEqual([...refs.threadIds], [7]);
-  assert.deepEqual([...refs.userIds], [45]);
 });
 
 test('smilies become emoji, except in code, [plain] and words', () => {

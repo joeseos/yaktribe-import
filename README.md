@@ -4,7 +4,7 @@ Imports the YakTribe XenForo 2 forum into the Munda Manager forum.
 
 It's a command-line tool. It reads a MariaDB/MySQL copy of the XenForo database and writes straight to a Munda Manager Postgres database. It shows progress for each step, and at the end it writes a report (HTML and JSON) listing what was read, written and skipped, and why.
 
-Everything runs in one transaction. A failure, or a `--dry-run`, leaves Munda Manager as it was. Running it again replaces the previous import rather than adding to it, and the threads get new numbers.
+Everything runs in one transaction. A failure, or a `--dry-run`, leaves Munda Manager as it was, except that the import's own tables (`sql/import-schema.sql`) are created first if they're missing. Running it again replaces the previous import rather than adding to it, and the threads get new numbers.
 
 ## What it imports
 
@@ -12,8 +12,8 @@ Everything runs in one transaction. A failure, or a `--dry-run`, leaves Munda Ma
 | --- | --- |
 | Threads in the forums listed in `mapping.csv` (visible ones that have at least one visible post; redirects are skipped) | `forum_threads` in the mapped category, numbered after the app's own threads in YakTribe's order. `yaktribe.thread_map` keeps the old id, so old thread URLs can redirect |
 | Visible posts, BB code converted to the app's HTML, smilies to emoji | `forum_posts`, numbered in thread order, with their original dates |
-| Post authors and Like-givers | `forum_imported_authors`, linked to a Munda Manager profile when the email matches a confirmed account |
-| Likes (reaction 1) | `forum_post_likes` for matched accounts. The rest wait in `yaktribe.pending_likes` until the person claims their YakTribe posts. `like_count` counts both |
+| Post authors | `forum_imported_authors`, linked to a Munda Manager profile when the email matches a confirmed account |
+| Likes (reaction 1) from members who also wrote an imported post | `forum_post_likes` for matched accounts; other authors' likes wait in `yaktribe.pending_likes` until the person claims their YakTribe posts. `like_count` counts both. Likes from members with no imported post are left out |
 | The forum, its tags and its prefix, through `mapping.csv` | `forum_tags` and `forum_thread_tags` |
 | Image attachments of imported posts, and public gallery images and albums the posts embed with `[GALLERY]` | Images from the image bucket, plus a list of the files to copy there (see [Images](#images)) |
 
@@ -108,14 +108,16 @@ Once the files are in place, set `IMAGE_BASE_URL` in `.env` to the bucket's publ
 
 ## Emailing members
 
-Before the handover, every member gets an email telling them how to have their account removed. `npm run notify -- --email notify-email.txt` sends it through YakTribe's Amazon SES over SMTP, using the SES settings in `.env.example`. It reads the members from `XF_DATABASE_URL`, so use the latest dump.
+Before the handover, every member whose posts are imported gets an email telling them how to have their account removed. `npm run notify -- --email notify-email.txt` sends it through YakTribe's Amazon SES over SMTP, using the SES settings in `.env.example`. It reads the members from `XF_DATABASE_URL` and the forums from `mapping.csv`, so use the latest dump and the mapping the import uses.
 
-- It goes to every member with an address, whatever their mailing settings, most recently active first. Members whose email already bounces on YakTribe are left out, and accounts that share an address get one email.
+- It goes to every member with a visible post in a visible thread of a mapped forum, whatever their mailing settings, most recently active first. Members whose email already bounces on YakTribe are left out, and accounts that share an address get one email.
 - Each run sends at `SES_RATE` a second, up to `SES_DAILY_LIMIT` minus what it sent in the last 24 hours (50,000 a day means about three days for everyone). Set both to the account's limits from the SES dashboard. Only this tool's own sends are counted, so if YakTribe's forum mail goes through the same account, set the daily limit lower to leave room for it. Then it stops. Run it again the next day and it carries on: sent members are kept in `reports/notify-sent.txt` by user id with the time, and addresses SES won't take (not a plain ASCII address) in `reports/notify-failed.csv`. Neither is sent to again.
 - A throttling reply (4xx) is tried twice more. A dropped connection isn't, since the email may already have gone. Any other SES error (wrong credentials, an unverified sender, sending paused, an address it refuses) stops the run with the reason and the user id, and keeps what was sent. If one address keeps stopping it, add a line with that user id to `notify-failed.csv`.
 - `--dry-run` counts the recipients and prints the email. `--test you@example.com,friend@example.com` sends it to those addresses only, and nobody is marked as sent. `--limit N` caps a run.
 
 `notify-email.txt` is the email: `Subject: …` on the first line, a blank line, then the text. Blank lines separate paragraphs, and links and email addresses become clickable in the HTML version.
+
+Members can still post until the handover, so run it once more on the final dump, with the same mapping, before the import: it sends only to new posters.
 
 Old addresses bounce, and SES puts an account under review at a 5% bounce rate. Send a first day with `--limit` and check the bounce rate on the SES dashboard before the rest. The sending domain needs DKIM set up in SES.
 

@@ -1,4 +1,4 @@
-// Sends one email to every YakTribe member through Amazon SES's SMTP interface, at a set
+// Sends one email to every YakTribe member whose posts are imported, through Amazon SES's SMTP interface, at a set
 // rate and up to a daily limit. Run it again the next day and it carries on with the
 // members not sent to yet.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -7,14 +7,15 @@ import { parseArgs } from 'node:util';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import nodemailer from 'nodemailer';
 import { escapeHtml } from './bbcode.ts';
+import { loadMapping } from './mapping.ts';
 import { Progress } from './progress.ts';
 
 const usage = `Usage: npm run notify -- --email <file> [--dry-run] [--test <addresses>] [--limit N]
 
-Emails every member with an address (members whose email already bounces on YakTribe
-are left out), most recently active first, one email per address. Each run sends up to
-the daily limit, counting what was sent in the last 24 hours, so run it once a day until
-it says everyone has been sent to. Who was sent to, and when, is kept in
+Emails every member who wrote a visible post in a forum the mapping imports (members whose
+email already bounces on YakTribe are left out), most recently active first, one email per
+address. Each run sends up to the daily limit, counting what was sent in the last 24 hours,
+so run it once a day until it says everyone has been sent to. Who was sent to, and when, is kept in
 <REPORT_DIR>/notify-sent.txt by user id, and addresses SES won't take in
 notify-failed.csv; neither is sent to again. Any SES error stops the run.
 
@@ -24,7 +25,7 @@ notify-failed.csv; neither is sent to again. Any SES error stops the run.
   --limit N          Send at most N emails this run
 
 Settings come from the environment or .env:
-  XF_DATABASE_URL, XF_TABLE_PREFIX, REPORT_DIR   as for the import
+  XF_DATABASE_URL, XF_TABLE_PREFIX, MAPPING, REPORT_DIR   as for the import
   SMTP_USER, SMTP_PASSWORD   the SES SMTP credentials
   SES_REGION                 the SES account's region, for example eu-west-1
   SES_FROM                   for example "YakTribe <admin@yaktribe.games>"
@@ -117,10 +118,17 @@ async function main() {
   if (testAddresses.length) {
     due = testAddresses.map((address) => ({ email: address, userIds: [] }));
   } else {
+    const forumIds = [...loadMapping(process.env.MAPPING || 'mapping.csv').forums.keys()];
+    const t = (table: string) => `${process.env.XF_TABLE_PREFIX || 'xf_'}${table}`;
     const xf = await mysql.createConnection({ uri: env('XF_DATABASE_URL'), charset: 'utf8mb4' });
+    // Only members whose posts the import brings over: a visible post in a visible thread of a mapped forum
     const [users] = await xf.query<({ user_id: number; email: string } & RowDataPacket)[]>(
-      `SELECT user_id, email FROM ${process.env.XF_TABLE_PREFIX || 'xf_'}user
-       WHERE email LIKE '%_@_%' AND user_state <> 'email_bounce' ORDER BY last_activity DESC, user_id`,
+      `SELECT user_id, email FROM ${t('user')}
+       WHERE email LIKE '%_@_%' AND user_state <> 'email_bounce' AND user_id IN (
+         SELECT p.user_id FROM ${t('post')} p JOIN ${t('thread')} th ON th.thread_id = p.thread_id
+         WHERE p.message_state = 'visible' AND th.node_id IN (?) AND th.discussion_state = 'visible' AND th.discussion_type <> 'redirect')
+       ORDER BY last_activity DESC, user_id`,
+      [forumIds],
     );
     await xf.end();
     const all = recipients(users);
@@ -131,7 +139,7 @@ async function main() {
       for (const recipient of unsendable) for (const id of recipient.userIds) done.add(id);
     }
     due = all.filter((recipient) => !recipient.userIds.some((id) => done.has(id)));
-    console.log(`${fmt(users.length)} members with an address, ${fmt(all.length)} different addresses, ${fmt(due.length)} not sent to yet.`
+    console.log(`${fmt(users.length)} forum posters with an address, ${fmt(all.length)} different addresses, ${fmt(due.length)} not sent to yet.`
       + (unsendable.length ? ` Addresses SES won't take: ${fmt(unsendable.length)}, listed in ${failedFile}.` : ''));
   }
 

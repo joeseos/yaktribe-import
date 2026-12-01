@@ -128,8 +128,6 @@ export class Importer {
   private readonly threads = new Map<number, ThreadInfo>();
   private readonly authors = new Map<number, Author>();
   private readonly guests = new Map<string, string>();
-  /** Profiles of mentioned users who neither posted nor liked in the imported threads */
-  private readonly mentioned = new Map<number, string | null>();
   /** The image manifest: every attachment and gallery image the imported posts show, by attachment id */
   readonly images = new Map<number, ImageFile>();
 
@@ -154,11 +152,12 @@ export class Importer {
     return chunks([...this.threads.keys()], this.options.batchSize);
   }
 
-  /** Runs every step in one transaction: a failure, or a dry run, leaves Munda Manager as it was. */
+  /** Runs every step in one transaction: a failure, or a dry run, leaves Munda Manager as it was (apart from the import's own tables). */
   async run(dryRun: boolean) {
+    // On its own, before the transaction: its policy statements lock forum_imported_authors against reads until commit
+    await this.pg.query(readFileSync(new URL('../sql/import-schema.sql', import.meta.url), 'utf8'));
     await this.pg.query('BEGIN');
     try {
-      await this.pg.query(readFileSync(new URL('../sql/import-schema.sql', import.meta.url), 'utf8'));
       for (const table of TRIGGER_TABLES) await this.pg.query(`ALTER TABLE public.${table} DISABLE TRIGGER USER`);
 
       await this.checkForums();
@@ -376,18 +375,14 @@ export class Importer {
     progress.finish();
   }
 
-  /** Everyone who wrote or liked an imported post, linked to a Munda Manager account when a confirmed email matches. */
+  /** Everyone who wrote an imported post, linked to a Munda Manager account when a confirmed email matches. */
   private async importAuthors() {
     const step = this.report.step('Authors');
     const userIds = new Set<number>();
     for (const threadIds of this.threadChunks()) {
       const rows = await this.xfRows<{ user_id: number }>(
-        `SELECT DISTINCT user_id FROM ${this.t('post')} WHERE thread_id IN (?) AND message_state = 'visible' AND user_id > 0
-         UNION
-         SELECT DISTINCT r.reaction_user_id FROM ${this.t('reaction_content')} r
-         JOIN ${this.t('post')} p ON p.post_id = r.content_id
-         WHERE r.content_type = 'post' AND r.reaction_id = ? AND p.thread_id IN (?) AND p.message_state = 'visible'`,
-        [threadIds, LIKE_REACTION_ID, threadIds],
+        `SELECT DISTINCT user_id FROM ${this.t('post')} WHERE thread_id IN (?) AND message_state = 'visible' AND user_id > 0`,
+        [threadIds],
       );
       for (const row of rows) userIds.add(row.user_id);
     }
@@ -517,15 +512,6 @@ export class Importer {
     );
     const postHrefs = new Map(posts.map((post) => [post.xf_post_id, postHref(post.path, post.post_number)]));
 
-    const unknown = [...refs.userIds].filter((id) => !this.authors.has(id) && !this.mentioned.has(id));
-    if (unknown.length) {
-      const users = await this.xfRows<{ user_id: number; email: string }>(
-        `SELECT user_id, email FROM ${this.t('user')} WHERE user_id IN (?)`,
-        [unknown],
-      );
-      const profiles = await this.matchProfiles(users);
-      for (const id of unknown) this.mentioned.set(id, profiles.get(id) ?? null);
-    }
     const images = await this.imagesFor(postIds, [...refs.attachmentIds], [...refs.mediaIds], [...refs.albumIds]);
     const galleryMedia = (id: number) => {
       const row = images.media.get(id);
@@ -534,8 +520,9 @@ export class Importer {
     const resolver: Resolver = {
       postHref: (id) => postHrefs.get(id) ?? null,
       threadHref: (id) => this.threads.get(id)?.path ?? null,
+      // Only authors are linked: anyone else's account isn't part of the import
       mention: (id) => {
-        const profileId = this.authors.has(id) ? this.authors.get(id)!.profileId : this.mentioned.get(id);
+        const profileId = this.authors.get(id)?.profileId;
         return profileId ? { profileId } : null;
       },
       attachment: (id) => {
@@ -667,7 +654,7 @@ export class Importer {
         }
         const liker = this.authors.get(reaction.reaction_user_id);
         if (!liker) {
-          skip(step, 'liker account deleted on YakTribe');
+          skip(step, 'liker has no imported posts, or the account was deleted');
           continue;
         }
         const postAuthor = this.authors.get(reaction.post_user_id);
