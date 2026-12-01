@@ -376,18 +376,14 @@ export class Importer {
     progress.finish();
   }
 
-  /** Everyone who wrote or liked an imported post, linked to a Munda Manager account when a confirmed email matches. */
+  /** Everyone who wrote an imported post, linked to a Munda Manager account when a confirmed email matches. */
   private async importAuthors() {
     const step = this.report.step('Authors');
     const userIds = new Set<number>();
     for (const threadIds of this.threadChunks()) {
       const rows = await this.xfRows<{ user_id: number }>(
-        `SELECT DISTINCT user_id FROM ${this.t('post')} WHERE thread_id IN (?) AND message_state = 'visible' AND user_id > 0
-         UNION
-         SELECT DISTINCT r.reaction_user_id FROM ${this.t('reaction_content')} r
-         JOIN ${this.t('post')} p ON p.post_id = r.content_id
-         WHERE r.content_type = 'post' AND r.reaction_id = ? AND p.thread_id IN (?) AND p.message_state = 'visible'`,
-        [threadIds, LIKE_REACTION_ID, threadIds],
+        `SELECT DISTINCT user_id FROM ${this.t('post')} WHERE thread_id IN (?) AND message_state = 'visible' AND user_id > 0`,
+        [threadIds],
       );
       for (const row of rows) userIds.add(row.user_id);
     }
@@ -667,7 +663,7 @@ export class Importer {
         }
         const liker = this.authors.get(reaction.reaction_user_id);
         if (!liker) {
-          skip(step, 'liker account deleted on YakTribe');
+          skip(step, 'liker has no imported posts, or the account was deleted');
           continue;
         }
         const postAuthor = this.authors.get(reaction.post_user_id);

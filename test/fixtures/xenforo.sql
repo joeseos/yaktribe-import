@@ -167,7 +167,7 @@ INSERT INTO xf_post VALUES
 
 INSERT INTO xf_reaction_content (reaction_id, content_type, content_id, reaction_user_id, reaction_date, content_user_id) VALUES
   (1, 'post', 10, 45, 1600001000, 2),  -- matched liker
-  (1, 'post', 10, 46, 1600001100, 2),  -- liker without a Munda Manager account
+  (1, 'post', 10, 46, 1600001100, 2),  -- liker with no visible post: left out
   (1, 'post', 10, 2, 1600001200, 2),   -- own post
   (2, 'post', 10, 1, 1600001300, 2),   -- Love, not a Like
   (1, 'post', 20, 99, 1600101000, 45); -- liker account deleted
