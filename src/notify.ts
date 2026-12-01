@@ -1,4 +1,4 @@
-// Sends one email to every YakTribe member through Amazon SES's SMTP interface, at a set
+// Sends one email to every YakTribe member whose posts are imported, through Amazon SES's SMTP interface, at a set
 // rate and up to a daily limit. Run it again the next day and it carries on with the
 // members not sent to yet.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
@@ -13,9 +13,9 @@ import { Progress } from './progress.ts';
 const usage = `Usage: npm run notify -- --email <file> [--dry-run] [--test <addresses>] [--limit N]
 
 Emails every member who wrote a visible post in a forum the mapping imports (members whose
-email already bounces on YakTribe are left out), most recently active first, one email per address. Each run sends up to
-the daily limit, counting what was sent in the last 24 hours, so run it once a day until
-it says everyone has been sent to. Who was sent to, and when, is kept in
+email already bounces on YakTribe are left out), most recently active first, one email per
+address. Each run sends up to the daily limit, counting what was sent in the last 24 hours,
+so run it once a day until it says everyone has been sent to. Who was sent to, and when, is kept in
 <REPORT_DIR>/notify-sent.txt by user id, and addresses SES won't take in
 notify-failed.csv; neither is sent to again. Any SES error stops the run.
 
