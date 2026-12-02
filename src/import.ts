@@ -24,6 +24,8 @@ const MAX_CONTENT = 50_000;
 const MAX_TITLE = 150;
 const LIKE_REACTION_ID = 1;
 const MAX_TAGS = 3;
+const MIN_POLL_OPTIONS = 2;
+const MAX_POLL_OPTIONS = 10;
 // Posts per insert: thread batches can hold megathreads, so posts are paged on their own
 const POST_BATCH = 2000;
 // Tables whose forum triggers would overwrite dates, numbers and counters, or rate-limit the import
@@ -79,6 +81,39 @@ export function slugify(text: string): string {
 export function postHref(threadPath: string, postNumber: number): string {
   const page = Math.ceil(postNumber / POSTS_PER_PAGE);
   return `${page === 1 ? threadPath : `${threadPath}/page/${page}`}#post-${postNumber}`;
+}
+
+export interface XfPoll {
+  question: string;
+  voters: number;
+  /** XenForo's max_votes isn't 1 */
+  multiple: boolean;
+  responses: { text: string; votes: number }[];
+}
+
+/**
+ * A thread's poll for its opening post: a closed Munda Manager poll holding YakTribe's
+ * final counts, with its block written as the editor writes it, or the results as text
+ * when Munda Manager can't hold its number of answers. XenForo keeps questions and
+ * answers to 100 characters, within Munda Manager's limits.
+ */
+export function pollContent(xfPoll: XfPoll): { html: string; poll: object | null } {
+  const options = xfPoll.responses.map((response) => response.text);
+  if (options.length >= MIN_POLL_OPTIONS && options.length <= MAX_POLL_OPTIONS) {
+    const definition = { question: xfPoll.question, options, multiple: xfPoll.multiple };
+    return {
+      html: `<figure data-type="poll" data-poll="${encodeURIComponent(JSON.stringify(definition))}">`
+        + `<p><strong>${escapeHtml(xfPoll.question)}</strong></p>`
+        + `<ul>${options.map((option) => `<li>${escapeHtml(option)}</li>`).join('')}</ul></figure>`,
+      poll: { ...definition, results: { counts: xfPoll.responses.map((response) => response.votes), voters: xfPoll.voters } },
+    };
+  }
+  const count = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+  const items = xfPoll.responses.map((response) => `<li><p>${escapeHtml(response.text)}: ${count(response.votes, 'vote')}</p></li>`);
+  return {
+    html: `<p><strong>Poll: ${escapeHtml(xfPoll.question)}</strong></p><ul>${items.join('')}</ul><p>${count(xfPoll.voters, 'voter')}</p>`,
+    poll: null,
+  };
 }
 
 export function hashEmail(email: string): string {
@@ -539,10 +574,10 @@ export class Importer {
     const step = this.report.step('Posts');
     const { rows: [{ count }] } = await this.pg.query<{ count: string }>('SELECT count(*) FROM yaktribe.post_map');
     const progress = new Progress('Posts', Number(count));
-    let pollCount = 0;
+    const pollCounts = { polls: 0, text: 0 };
     for (const threadIds of this.threadChunks()) {
       const polls = await this.pollsFor(threadIds);
-      pollCount += polls.size;
+      for (const { poll } of polls.values()) pollCounts[poll ? 'polls' : 'text']++;
       for (let lastId = 0; ; ) {
         const posts = await this.xfRows<{
           post_id: number; thread_id: number; user_id: number; username: string; post_date: number; message: string; last_edit_date: number;
@@ -568,7 +603,8 @@ export class Importer {
           const target = numbers.get(post.post_id)!;
           const author = post.user_id > 0 ? this.authors.get(post.user_id) : undefined;
           const importedAuthorId = author?.id ?? (await this.guestAuthor(post.username));
-          const poll = target.post_number === 1 ? (polls.get(post.thread_id) ?? '') : '';
+          const poll = target.post_number === 1 ? polls.get(post.thread_id) : undefined;
+          const pollHtml = poll?.html ?? '';
           let content = render(parsed[i], resolver, this.report.conversion);
           // Images attached but not placed in the text, which XenForo shows below the post
           for (const attachmentId of attachmentsByPost.get(post.post_id) ?? []) {
@@ -576,28 +612,35 @@ export class Importer {
             content += `<p>${imageHtml(resolver.attachment(attachmentId)!)}</p>`;
             this.report.conversion.imagesLinked++;
           }
-          if (content.length + poll.length > MAX_CONTENT) {
+          if (content.length + pollHtml.length > MAX_CONTENT) {
             this.report.truncatedPosts.push(post.post_id);
-            content = truncated(post.message, MAX_CONTENT - poll.length);
+            content = truncated(post.message, MAX_CONTENT - pollHtml.length);
           }
-          content += poll;
+          // XenForo shows a thread's poll above its opening post
+          content = pollHtml + content;
           rows.push([
             target.post_id, this.threads.get(post.thread_id)!.id, target.post_number, author?.profileId ?? null, importedAuthorId,
-            content, fromUnix(post.post_date), post.last_edit_date > 0 ? fromUnix(post.last_edit_date) : null,
+            content, poll?.poll ? JSON.stringify(poll.poll) : null,
+            fromUnix(post.post_date), post.last_edit_date > 0 ? fromUnix(post.last_edit_date) : null,
           ]);
         }
         step.written += await insertRows(
           this.pg,
           'forum_posts',
           [['id', 'uuid'], ['thread_id', 'uuid'], ['post_number', 'integer'], ['author_id', 'uuid'], ['imported_author_id', 'uuid'],
-            ['content', 'text'], ['created_at', 'timestamptz'], ['updated_at', 'timestamptz']],
+            ['content', 'text'], ['poll', 'jsonb'], ['created_at', 'timestamptz'], ['updated_at', 'timestamptz']],
           rows,
         );
         progress.tick(posts.length);
       }
     }
     progress.finish();
-    if (pollCount) this.report.notes.push(`Polls kept as text at the end of their thread's opening post: ${pollCount.toLocaleString('en-US')}.`);
+    if (pollCounts.polls + pollCounts.text) {
+      this.report.notes.push(
+        `Polls: ${pollCounts.polls.toLocaleString('en-US')} closed with their final results, `
+        + `${pollCounts.text.toLocaleString('en-US')} with more than ${MAX_POLL_OPTIONS} answers kept as text.`,
+      );
+    }
     const megabytes = [...this.images.values()].reduce((sum, image) => sum + Number(image.fileSize), 0) / 1024 ** 2;
     this.report.notes.push(
       `Images for the bucket: ${this.images.size.toLocaleString('en-US')} files, ${Math.round(megabytes).toLocaleString('en-US')} MB before WebP (listed in the images CSV).`
@@ -605,27 +648,21 @@ export class Importer {
     );
   }
 
-  /** Munda Manager has no polls, so each thread's poll becomes its final results, as HTML for the opening post. */
-  private async pollsFor(threadIds: number[]): Promise<Map<number, string>> {
-    const rows = await this.xfRows<{ thread_id: number; question: string; voter_count: number; response: string; votes: number }>(
-      `SELECT p.content_id AS thread_id, p.question, p.voter_count, r.response, r.response_vote_count AS votes
+  /** Each thread's poll, for its opening post. */
+  private async pollsFor(threadIds: number[]): Promise<Map<number, ReturnType<typeof pollContent>>> {
+    const rows = await this.xfRows<{ thread_id: number; question: string; voter_count: number; max_votes: number; response: string; votes: number }>(
+      `SELECT p.content_id AS thread_id, p.question, p.voter_count, p.max_votes, r.response, r.response_vote_count AS votes
        FROM ${this.t('poll')} p JOIN ${this.t('poll_response')} r ON r.poll_id = p.poll_id
        WHERE p.content_type = 'thread' AND p.content_id IN (?) ORDER BY p.content_id, r.poll_response_id`,
       [threadIds],
     );
-    const count = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
-    const polls = new Map<number, { question: string; voters: number; items: string[] }>();
+    const polls = new Map<number, XfPoll>();
     for (const row of rows) {
-      const poll = polls.get(row.thread_id) ?? { question: row.question, voters: row.voter_count, items: [] };
-      poll.items.push(`<li><p>${escapeHtml(row.response)}: ${count(row.votes, 'vote')}</p></li>`);
+      const poll = polls.get(row.thread_id) ?? { question: row.question, voters: row.voter_count, multiple: row.max_votes !== 1, responses: [] };
+      poll.responses.push({ text: row.response, votes: row.votes });
       polls.set(row.thread_id, poll);
     }
-    return new Map(
-      [...polls].map(([threadId, poll]) => [
-        threadId,
-        `<p><strong>Poll: ${escapeHtml(poll.question)}</strong></p><ul>${poll.items.join('')}</ul><p>${count(poll.voters, 'voter')}</p>`,
-      ]),
-    );
+    return new Map([...polls].map(([threadId, poll]) => [threadId, pollContent(poll)]));
   }
 
   private async importLikes() {

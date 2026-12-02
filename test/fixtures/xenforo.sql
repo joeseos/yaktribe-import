@@ -77,7 +77,8 @@ CREATE TABLE xf_poll (
   content_type varbinary(25) NOT NULL,
   content_id int unsigned NOT NULL,
   question varchar(100) NOT NULL,
-  voter_count int unsigned NOT NULL DEFAULT 0
+  voter_count int unsigned NOT NULL DEFAULT 0,
+  max_votes tinyint unsigned NOT NULL DEFAULT 1
 ) CHARSET utf8mb4;
 
 CREATE TABLE xf_poll_response (
@@ -180,9 +181,12 @@ INSERT INTO xf_phrase (language_id, title, phrase_text) VALUES
   (0, 'thread_prefix.1', 'Battle Report'),
   (0, 'thread_prefix.2', 'Question');
 
--- A poll on the campaign thread, kept as text at the end of its opening post
-INSERT INTO xf_poll VALUES (1, 'thread', 8, 'Best <gang>?', 21);
-INSERT INTO xf_poll_response VALUES (1, 1, 'Goliath', 12), (2, 1, 'Escher', 9), (3, 1, 'Cawdor', 1);
+-- Polls above their thread's opening post: a closed poll with its final counts on the campaign
+-- thread (several answers allowed), and one with more answers than Munda Manager allows, kept as text
+INSERT INTO xf_poll VALUES (1, 'thread', 8, 'Best <gang>?', 21, 0), (2, 'thread', 7, 'Turn 1 MVP?', 3, 1);
+INSERT INTO xf_poll_response VALUES (1, 1, 'Goliath', 12), (2, 1, 'Escher', 9), (3, 1, 'Cawdor', 1),
+  (4, 2, 'A', 1), (5, 2, 'B', 1), (6, 2, 'C', 1), (7, 2, 'D', 0), (8, 2, 'E', 0), (9, 2, 'F', 0), (10, 2, 'G', 0),
+  (11, 2, 'H', 0), (12, 2, 'I', 0), (13, 2, 'J', 0), (14, 2, 'K', 0);
 
 -- Attachment 5 is placed in post 11; 6 is attached to post 10 but not placed, so it goes below the post; 7 isn't an image;
 -- 8 belongs to a post that isn't imported. Gallery item 12 is public, 13 is in a private album, 14 and 15 are in public album 4.
