@@ -29,7 +29,7 @@ const MAX_POLL_OPTIONS = 25;
 // Posts per insert: thread batches can hold megathreads, so posts are paged on their own
 const POST_BATCH = 2000;
 // Tables whose forum triggers would overwrite dates, numbers and counters, or rate-limit the import
-const TRIGGER_TABLES = ['forum_threads', 'forum_posts', 'forum_post_likes'];
+const TRIGGER_TABLES = ['forum_threads', 'forum_posts', 'forum_post_likes', 'forum_poll_votes'];
 
 interface ThreadInfo {
   id: string;
@@ -92,8 +92,8 @@ export interface XfPoll {
 }
 
 /**
- * A thread's poll for its opening post: a closed Munda Manager poll holding YakTribe's
- * final counts, with its block written as the editor writes it, or the results as text
+ * A thread's poll for its opening post: a Munda Manager poll, with its block written as
+ * the editor writes it (its votes are imported on their own), or the results as text
  * when Munda Manager can't hold its number of answers. XenForo keeps questions and
  * answers to 100 characters, within Munda Manager's limits.
  */
@@ -105,7 +105,7 @@ export function pollContent(xfPoll: XfPoll): { html: string; poll: object | null
       html: `<figure data-type="poll" data-poll="${encodeURIComponent(JSON.stringify(definition))}">`
         + `<p><strong>${escapeHtml(xfPoll.question)}</strong></p>`
         + `<ul>${options.map((option) => `<li>${escapeHtml(option)}</li>`).join('')}</ul></figure>`,
-      poll: { ...definition, results: { counts: xfPoll.responses.map((response) => response.votes), voters: xfPoll.voters } },
+      poll: definition,
     };
   }
   const count = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
@@ -165,6 +165,8 @@ export class Importer {
   private readonly guests = new Map<string, string>();
   /** The image manifest: every attachment and gallery image the imported posts show, by attachment id */
   readonly images = new Map<number, ImageFile>();
+  /** Threads whose poll became a Munda Manager poll, which takes their votes */
+  private readonly pollThreads = new Set<number>();
 
   constructor(xf: Connection, pg: Client, mapping: Mapping, report: Report, options: ImportOptions) {
     this.xf = xf;
@@ -203,6 +205,7 @@ export class Importer {
       await this.importAuthors();
       await this.importPosts();
       await this.importLikes();
+      await this.importPollVotes();
       await this.importTags();
       await this.recount();
 
@@ -577,7 +580,10 @@ export class Importer {
     const pollCounts = { polls: 0, text: 0 };
     for (const threadIds of this.threadChunks()) {
       const polls = await this.pollsFor(threadIds);
-      for (const { poll } of polls.values()) pollCounts[poll ? 'polls' : 'text']++;
+      for (const [threadId, { poll }] of polls) {
+        pollCounts[poll ? 'polls' : 'text']++;
+        if (poll) this.pollThreads.add(threadId);
+      }
       for (let lastId = 0; ; ) {
         const posts = await this.xfRows<{
           post_id: number; thread_id: number; user_id: number; username: string; post_date: number; message: string; last_edit_date: number;
@@ -637,7 +643,7 @@ export class Importer {
     progress.finish();
     if (pollCounts.polls + pollCounts.text) {
       this.report.notes.push(
-        `Polls: ${pollCounts.polls.toLocaleString('en-US')} closed with their final results, `
+        `Polls: ${pollCounts.polls.toLocaleString('en-US')} imported as polls, `
         + `${pollCounts.text.toLocaleString('en-US')} kept as text, outside Munda Manager's ${MIN_POLL_OPTIONS} to ${MAX_POLL_OPTIONS} answers.`,
       );
     }
@@ -722,6 +728,45 @@ export class Importer {
       progress.tick(threadIds.length);
     }
     progress.finish();
+  }
+
+  /** Votes on the imported polls, by members whose posts are imported, as likes are. */
+  private async importPollVotes() {
+    const step = this.report.step('Poll votes');
+    for (const threadIds of chunks([...this.pollThreads], this.options.batchSize)) {
+      // The answer's place among its poll's answers, as the poll's options are in that order
+      const votes = await this.xfRows<{ thread_id: number; user_id: number; option: number; vote_date: number }>(
+        `SELECT p.content_id AS thread_id, v.user_id, v.vote_date,
+           (SELECT COUNT(*) FROM ${this.t('poll_response')} r WHERE r.poll_id = v.poll_id AND r.poll_response_id < v.poll_response_id) AS \`option\`
+         FROM ${this.t('poll_vote')} v JOIN ${this.t('poll')} p ON p.poll_id = v.poll_id
+         WHERE p.content_type = 'thread' AND p.content_id IN (?)`,
+        [threadIds],
+      );
+      const { rows: openingPosts } = await this.pg.query<{ xf_thread_id: number; post_id: string }>(
+        'SELECT xf_thread_id, post_id FROM yaktribe.post_map WHERE post_number = 1 AND xf_thread_id = ANY($1)',
+        [threadIds],
+      );
+      const postIds = new Map(openingPosts.map((row) => [row.xf_thread_id, row.post_id]));
+
+      const rows: unknown[][] = [];
+      for (const vote of votes) {
+        step.read++;
+        const voter = this.authors.get(vote.user_id);
+        if (!voter) {
+          skip(step, 'voter has no imported posts, or the account was deleted');
+          continue;
+        }
+        rows.push([postIds.get(vote.thread_id)!, voter.profileId ?? null, voter.profileId ? null : voter.id, Number(vote.option), fromUnix(vote.vote_date)]);
+      }
+      step.written += await insertRows(
+        this.pg,
+        'forum_poll_votes',
+        [['post_id', 'uuid'], ['user_id', 'uuid'], ['imported_author_id', 'uuid'], ['option', 'smallint'], ['created_at', 'timestamptz']],
+        rows,
+        // Two YakTribe accounts can belong to one Munda Manager account
+        { onConflict: 'ON CONFLICT DO NOTHING' },
+      );
+    }
   }
 
   private async importTags() {
