@@ -749,7 +749,7 @@ export class Importer {
          FROM ${this.t('poll_vote')} v JOIN ${this.t('poll')} p ON p.poll_id = v.poll_id
          JOIN ${this.t('poll_response')} answer ON answer.poll_response_id = v.poll_response_id
          WHERE p.content_type = 'thread' AND p.content_id IN (?)
-         ORDER BY v.vote_date DESC`,
+         ORDER BY v.vote_date DESC, v.poll_response_id DESC`,
         [threadIds],
       );
       const { rows: openingPosts } = await this.pg.query<{ xf_thread_id: number; post_id: string }>(

@@ -1,5 +1,5 @@
 -- A tiny XenForo 2 forum for test runs: only the tables and columns the import reads,
--- with one of each case it has to handle. Load into an empty MariaDB/MySQL database:
+-- with one of each case it has to handle. Load into an empty MariaDB database (it uses MariaDB's seq_ tables):
 --   mysql xenforo < test/fixtures/xenforo.sql
 
 DROP TABLE IF EXISTS xf_user, xf_node, xf_thread, xf_post, xf_reaction_content, xf_tag, xf_tag_content, xf_thread_prefix, xf_phrase, xf_poll, xf_poll_response, xf_poll_vote,
