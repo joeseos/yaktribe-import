@@ -78,7 +78,8 @@ CREATE TABLE xf_poll (
   content_id int unsigned NOT NULL,
   question varchar(100) NOT NULL,
   voter_count int unsigned NOT NULL DEFAULT 0,
-  max_votes tinyint unsigned NOT NULL DEFAULT 1
+  max_votes tinyint unsigned NOT NULL DEFAULT 1,
+  close_date int unsigned NOT NULL DEFAULT 0
 ) CHARSET utf8mb4;
 
 CREATE TABLE xf_poll_response (
@@ -190,8 +191,8 @@ INSERT INTO xf_phrase (language_id, title, phrase_text) VALUES
   (0, 'thread_prefix.2', 'Question');
 
 -- Polls above their thread's opening post: a poll on the campaign thread (several answers
--- allowed), and one with more answers than Munda Manager allows (25), kept as text
-INSERT INTO xf_poll VALUES (1, 'thread', 8, 'Best <gang>?', 21, 0), (2, 'thread', 7, 'Turn 1 MVP?', 3, 1);
+-- allowed, closed on 15 Sep 2020), and one with more answers than Munda Manager allows (25), kept as text
+INSERT INTO xf_poll VALUES (1, 'thread', 8, 'Best <gang>?', 21, 0, 1600200000), (2, 'thread', 7, 'Turn 1 MVP?', 3, 1, 0);
 INSERT INTO xf_poll_response VALUES (1, 1, 'Goliath', 12), (2, 1, 'Escher', 9), (3, 1, 'Cawdor', 1);
 INSERT INTO xf_poll_response SELECT 3 + seq, 2, CONCAT('Fighter ', seq), seq < 4 FROM seq_1_to_26;
 -- Votes: Kal's goes to his Munda Manager account, Bob's to his imported author, both of

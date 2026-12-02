@@ -88,6 +88,8 @@ export interface XfPoll {
   voters: number;
   /** XenForo's max_votes isn't 1 */
   multiple: boolean;
+  /** XenForo's close_date, 0 for never */
+  closeDate: number;
   responses: { text: string; votes: number }[];
 }
 
@@ -97,10 +99,12 @@ export interface XfPoll {
  * when Munda Manager can't hold its number of answers. XenForo keeps questions and
  * answers to 100 characters, within Munda Manager's limits.
  */
-export function pollContent(xfPoll: XfPoll): { html: string; poll: { question: string; options: string[]; multiple: boolean } | null } {
+export function pollContent(xfPoll: XfPoll): { html: string; poll: { question: string; options: string[]; multiple: boolean; closes_on?: string } | null } {
   const options = xfPoll.responses.map((response) => response.text);
   if (options.length >= MIN_POLL_OPTIONS && options.length <= MAX_POLL_OPTIONS) {
-    const definition = { question: xfPoll.question, options, multiple: xfPoll.multiple };
+    // Munda Manager closes a poll after its last day (UTC): the day of the second before XenForo closed it
+    const closesOn = xfPoll.closeDate > 0 ? new Date((xfPoll.closeDate - 1) * 1000).toISOString().slice(0, 10) : undefined;
+    const definition = { question: xfPoll.question, options, multiple: xfPoll.multiple, ...(closesOn && { closes_on: closesOn }) };
     return {
       html: `<figure data-type="poll" data-poll="${encodeURIComponent(JSON.stringify(definition))}">`
         + `<p><strong>${escapeHtml(xfPoll.question)}</strong></p>`
@@ -656,8 +660,10 @@ export class Importer {
 
   /** Each thread's poll, for its opening post. */
   private async pollsFor(threadIds: number[]): Promise<Map<number, ReturnType<typeof pollContent>>> {
-    const rows = await this.xfRows<{ thread_id: number; question: string; voter_count: number; max_votes: number; response: string; votes: number }>(
-      `SELECT p.content_id AS thread_id, p.question, p.voter_count, p.max_votes, r.response, r.response_vote_count AS votes
+    const rows = await this.xfRows<{
+      thread_id: number; question: string; voter_count: number; max_votes: number; close_date: number; response: string; votes: number;
+    }>(
+      `SELECT p.content_id AS thread_id, p.question, p.voter_count, p.max_votes, p.close_date, r.response, r.response_vote_count AS votes
        FROM ${this.t('poll')} p JOIN ${this.t('poll_response')} r ON r.poll_id = p.poll_id
        WHERE p.content_type = 'thread' AND p.content_id IN (?) ORDER BY p.content_id, r.poll_response_id`,
       [threadIds],
@@ -665,7 +671,9 @@ export class Importer {
     const polls = new Map<number, XfPoll>();
     for (const row of rows) {
       // Trimmed as Munda Manager's editor saves them, so an edit that leaves the poll as it was keeps its results
-      const poll = polls.get(row.thread_id) ?? { question: row.question.trim(), voters: row.voter_count, multiple: row.max_votes !== 1, responses: [] };
+      const poll = polls.get(row.thread_id) ?? {
+        question: row.question.trim(), voters: row.voter_count, multiple: row.max_votes !== 1, closeDate: row.close_date, responses: [],
+      };
       poll.responses.push({ text: row.response.trim(), votes: row.votes });
       polls.set(row.thread_id, poll);
     }

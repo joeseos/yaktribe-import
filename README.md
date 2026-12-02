@@ -14,7 +14,7 @@ Everything runs in one transaction. A failure, or a `--dry-run`, leaves Munda Ma
 | Visible posts, BB code converted to the app's HTML, smilies to emoji | `forum_posts`, numbered in thread order, with their original dates |
 | Post authors | `forum_imported_authors`, linked to a Munda Manager profile when the email matches a confirmed account |
 | Likes (reaction 1) from members who also wrote an imported post | `forum_post_likes` for matched accounts; other authors' likes wait in `yaktribe.pending_likes` until the person claims their YakTribe posts. `like_count` counts both. Likes from members with no imported post are left out |
-| Thread polls and their votes from members who also wrote an imported post | `forum_posts.poll` on the opening post (as Munda Manager's editor writes it, above the post) and `forum_poll_votes`, by the matched account or else the imported author until the person claims their YakTribe posts. Polls stay open. Votes from members with no imported post are left out |
+| Thread polls and their votes from members who also wrote an imported post | `forum_posts.poll` on the opening post (as Munda Manager's editor writes it, above the post) and `forum_poll_votes`, by the matched account or else the imported author until the person claims their YakTribe posts. A poll's close date becomes its last day. Votes from members with no imported post are left out |
 | The forum, its tags and its prefix, through `mapping.csv` | `forum_tags` and `forum_thread_tags` |
 | Image attachments of imported posts, and public gallery images and albums the posts embed with `[GALLERY]` | Images from the image bucket, plus a list of the files to copy there (see [Images](#images)) |
 
