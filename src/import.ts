@@ -658,8 +658,9 @@ export class Importer {
     );
     const polls = new Map<number, XfPoll>();
     for (const row of rows) {
-      const poll = polls.get(row.thread_id) ?? { question: row.question, voters: row.voter_count, multiple: row.max_votes !== 1, responses: [] };
-      poll.responses.push({ text: row.response, votes: row.votes });
+      // Trimmed as Munda Manager's editor saves them, so an edit that leaves the poll as it was keeps its results
+      const poll = polls.get(row.thread_id) ?? { question: row.question.trim(), voters: row.voter_count, multiple: row.max_votes !== 1, responses: [] };
+      poll.responses.push({ text: row.response.trim(), votes: row.votes });
       polls.set(row.thread_id, poll);
     }
     return new Map([...polls].map(([threadId, poll]) => [threadId, pollContent(poll)]));
