@@ -25,7 +25,7 @@ const MAX_TITLE = 150;
 const LIKE_REACTION_ID = 1;
 const MAX_TAGS = 3;
 const MIN_POLL_OPTIONS = 2;
-const MAX_POLL_OPTIONS = 10;
+const MAX_POLL_OPTIONS = 25;
 // Posts per insert: thread batches can hold megathreads, so posts are paged on their own
 const POST_BATCH = 2000;
 // Tables whose forum triggers would overwrite dates, numbers and counters, or rate-limit the import

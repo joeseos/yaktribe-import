@@ -20,9 +20,9 @@ test('a poll becomes a closed Munda Manager poll with its final counts', () => {
 });
 
 test('a poll with more answers than Munda Manager allows stays as text', () => {
-  assert.notEqual(pollContent({ question: 'Q', voters: 10, multiple: false, responses: responses(10) }).poll, null);
-  const { html, poll } = pollContent({ question: 'Q', voters: 1, multiple: false, responses: responses(11) });
+  assert.notEqual(pollContent({ question: 'Q', voters: 10, multiple: false, responses: responses(25) }).poll, null);
+  const { html, poll } = pollContent({ question: 'Q', voters: 1, multiple: false, responses: responses(26) });
   assert.equal(poll, null);
   assert.ok(html.startsWith('<p><strong>Poll: Q</strong></p><ul><li><p>Answer 1: 0 votes</p></li>'));
-  assert.ok(html.endsWith('<li><p>Answer 11: 10 votes</p></li></ul><p>1 voter</p>'));
+  assert.ok(html.endsWith('<li><p>Answer 26: 25 votes</p></li></ul><p>1 voter</p>'));
 });
