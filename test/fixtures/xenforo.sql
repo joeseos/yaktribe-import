@@ -1,8 +1,8 @@
 -- A tiny XenForo 2 forum for test runs: only the tables and columns the import reads,
--- with one of each case it has to handle. Load into an empty MariaDB/MySQL database:
+-- with one of each case it has to handle. Load into an empty MariaDB database (it uses MariaDB's seq_ tables):
 --   mysql xenforo < test/fixtures/xenforo.sql
 
-DROP TABLE IF EXISTS xf_user, xf_node, xf_thread, xf_post, xf_reaction_content, xf_tag, xf_tag_content, xf_thread_prefix, xf_phrase, xf_poll, xf_poll_response,
+DROP TABLE IF EXISTS xf_user, xf_node, xf_thread, xf_post, xf_reaction_content, xf_tag, xf_tag_content, xf_thread_prefix, xf_phrase, xf_poll, xf_poll_response, xf_poll_vote,
   xf_attachment, xf_attachment_data, xf_mg_media_item, xf_mg_album;
 
 CREATE TABLE xf_user (
@@ -77,7 +77,9 @@ CREATE TABLE xf_poll (
   content_type varbinary(25) NOT NULL,
   content_id int unsigned NOT NULL,
   question varchar(100) NOT NULL,
-  voter_count int unsigned NOT NULL DEFAULT 0
+  voter_count int unsigned NOT NULL DEFAULT 0,
+  max_votes tinyint unsigned NOT NULL DEFAULT 1,
+  close_date int unsigned NOT NULL DEFAULT 0
 ) CHARSET utf8mb4;
 
 CREATE TABLE xf_poll_response (
@@ -85,6 +87,14 @@ CREATE TABLE xf_poll_response (
   poll_id int unsigned NOT NULL,
   response varchar(100) NOT NULL,
   response_vote_count int unsigned NOT NULL DEFAULT 0
+) CHARSET utf8mb4;
+
+CREATE TABLE xf_poll_vote (
+  user_id int unsigned NOT NULL,
+  poll_response_id int unsigned NOT NULL,
+  poll_id int unsigned NOT NULL,
+  vote_date int unsigned NOT NULL,
+  PRIMARY KEY (poll_response_id, user_id)
 ) CHARSET utf8mb4;
 
 CREATE TABLE xf_phrase (
@@ -126,7 +136,7 @@ CREATE TABLE xf_mg_album (
 ) CHARSET utf8mb4;
 
 -- Kal's email matches a confirmed Munda Manager account (in another case), Zed's an unconfirmed one.
--- Mira has an account too but is only mentioned, never posts or likes.
+-- Mira has an account too but is only mentioned and votes in a poll, never posts or likes.
 INSERT INTO xf_user (user_id, username, email) VALUES
   (1, 'Admin', 'admin@yak.test'),
   (2, 'Bob', 'bob@yak.test'),
@@ -180,9 +190,14 @@ INSERT INTO xf_phrase (language_id, title, phrase_text) VALUES
   (0, 'thread_prefix.1', 'Battle Report'),
   (0, 'thread_prefix.2', 'Question');
 
--- A poll on the campaign thread, kept as text at the end of its opening post
-INSERT INTO xf_poll VALUES (1, 'thread', 8, 'Best <gang>?', 21);
+-- Polls above their thread's opening post: a poll on the campaign thread (several answers
+-- allowed, closed on 15 Sep 2020), and one with more answers than Munda Manager allows (25), kept as text
+INSERT INTO xf_poll VALUES (1, 'thread', 8, 'Best <gang>?', 21, 0, 1600200000), (2, 'thread', 7, 'Turn 1 MVP?', 3, 1, 0);
 INSERT INTO xf_poll_response VALUES (1, 1, 'Goliath', 12), (2, 1, 'Escher', 9), (3, 1, 'Cawdor', 1);
+INSERT INTO xf_poll_response SELECT 3 + seq, 2, CONCAT('Fighter ', seq), seq < 4 FROM seq_1_to_26;
+-- Votes: Kal's goes to his Munda Manager account, Bob's to his imported author, both of
+-- Kal's answers count on the several-answer poll, and Mira (no imported posts) is left out
+INSERT INTO xf_poll_vote VALUES (45, 1, 1, 1600100200), (45, 3, 1, 1600100200), (2, 2, 1, 1600100300), (47, 1, 1, 1600100400);
 
 -- Attachment 5 is placed in post 11; 6 is attached to post 10 but not placed, so it goes below the post; 7 isn't an image;
 -- 8 belongs to a post that isn't imported. Gallery item 12 is public, 13 is in a private album, 14 and 15 are in public album 4.
