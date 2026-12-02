@@ -97,7 +97,7 @@ export interface XfPoll {
  * when Munda Manager can't hold its number of answers. XenForo keeps questions and
  * answers to 100 characters, within Munda Manager's limits.
  */
-export function pollContent(xfPoll: XfPoll): { html: string; poll: object | null } {
+export function pollContent(xfPoll: XfPoll): { html: string; poll: { question: string; options: string[]; multiple: boolean } | null } {
   const options = xfPoll.responses.map((response) => response.text);
   if (options.length >= MIN_POLL_OPTIONS && options.length <= MAX_POLL_OPTIONS) {
     const definition = { question: xfPoll.question, options, multiple: xfPoll.multiple };
@@ -165,8 +165,8 @@ export class Importer {
   private readonly guests = new Map<string, string>();
   /** The image manifest: every attachment and gallery image the imported posts show, by attachment id */
   readonly images = new Map<number, ImageFile>();
-  /** Threads whose poll became a Munda Manager poll, which takes their votes */
-  private readonly pollThreads = new Set<number>();
+  /** Threads whose poll became a Munda Manager poll, which takes their votes, and whether it takes several answers */
+  private readonly pollThreads = new Map<number, boolean>();
 
   constructor(xf: Connection, pg: Client, mapping: Mapping, report: Report, options: ImportOptions) {
     this.xf = xf;
@@ -582,7 +582,7 @@ export class Importer {
       const polls = await this.pollsFor(threadIds);
       for (const [threadId, { poll }] of polls) {
         pollCounts[poll ? 'polls' : 'text']++;
-        if (poll) this.pollThreads.add(threadId);
+        if (poll) this.pollThreads.set(threadId, poll.multiple);
       }
       for (let lastId = 0; ; ) {
         const posts = await this.xfRows<{
@@ -733,13 +733,15 @@ export class Importer {
   /** Votes on the imported polls, by members whose posts are imported, as likes are. */
   private async importPollVotes() {
     const step = this.report.step('Poll votes');
-    for (const threadIds of chunks([...this.pollThreads], this.options.batchSize)) {
+    for (const threadIds of chunks([...this.pollThreads.keys()], this.options.batchSize)) {
       // The answer's place among its poll's answers, as the poll's options are in that order
       const votes = await this.xfRows<{ thread_id: number; user_id: number; option: number; vote_date: number }>(
         `SELECT p.content_id AS thread_id, v.user_id, v.vote_date,
            (SELECT COUNT(*) FROM ${this.t('poll_response')} r WHERE r.poll_id = v.poll_id AND r.poll_response_id < v.poll_response_id) AS \`option\`
          FROM ${this.t('poll_vote')} v JOIN ${this.t('poll')} p ON p.poll_id = v.poll_id
-         WHERE p.content_type = 'thread' AND p.content_id IN (?)`,
+         JOIN ${this.t('poll_response')} answer ON answer.poll_response_id = v.poll_response_id
+         WHERE p.content_type = 'thread' AND p.content_id IN (?)
+         ORDER BY v.vote_date DESC`,
         [threadIds],
       );
       const { rows: openingPosts } = await this.pg.query<{ xf_thread_id: number; post_id: string }>(
@@ -749,6 +751,8 @@ export class Importer {
       const postIds = new Map(openingPosts.map((row) => [row.xf_thread_id, row.post_id]));
 
       const rows: unknown[][] = [];
+      // Two YakTribe accounts can belong to one Munda Manager account, which keeps the latest of their answers on a one-answer poll
+      const voted = new Set<string>();
       for (const vote of votes) {
         step.read++;
         const voter = this.authors.get(vote.user_id);
@@ -756,6 +760,12 @@ export class Importer {
           skip(step, 'voter has no imported posts, or the account was deleted');
           continue;
         }
+        const ballot = `${vote.thread_id} ${voter.profileId ?? voter.id} ${this.pollThreads.get(vote.thread_id) ? vote.option : ''}`;
+        if (voted.has(ballot)) {
+          skip(step, 'another YakTribe account of the same Munda Manager account voted');
+          continue;
+        }
+        voted.add(ballot);
         rows.push([postIds.get(vote.thread_id)!, voter.profileId ?? null, voter.profileId ? null : voter.id, Number(vote.option), fromUnix(vote.vote_date)]);
       }
       step.written += await insertRows(
@@ -763,8 +773,6 @@ export class Importer {
         'forum_poll_votes',
         [['post_id', 'uuid'], ['user_id', 'uuid'], ['imported_author_id', 'uuid'], ['option', 'smallint'], ['created_at', 'timestamptz']],
         rows,
-        // Two YakTribe accounts can belong to one Munda Manager account
-        { onConflict: 'ON CONFLICT DO NOTHING' },
       );
     }
   }
