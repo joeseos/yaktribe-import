@@ -638,7 +638,7 @@ export class Importer {
     if (pollCounts.polls + pollCounts.text) {
       this.report.notes.push(
         `Polls: ${pollCounts.polls.toLocaleString('en-US')} closed with their final results, `
-        + `${pollCounts.text.toLocaleString('en-US')} with more than ${MAX_POLL_OPTIONS} answers kept as text.`,
+        + `${pollCounts.text.toLocaleString('en-US')} kept as text, outside Munda Manager's ${MIN_POLL_OPTIONS} to ${MAX_POLL_OPTIONS} answers.`,
       );
     }
     const megabytes = [...this.images.values()].reduce((sum, image) => sum + Number(image.fileSize), 0) / 1024 ** 2;
