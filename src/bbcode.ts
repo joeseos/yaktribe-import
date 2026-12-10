@@ -57,7 +57,7 @@ const BLOCK = new Set([
   'quote', 'code', 'php', 'html', 'list', 'heading', 'spoiler', 'left', 'center', 'right', 'justify',
   'indent', 'table', 'hr',
 ]);
-const LOSSY = new Set(['color', 'font', 'size', 'left', 'center', 'right', 'justify', 'indent', 'table', 'sub', 'sup', 'ispoiler']);
+const LOSSY = new Set(['color', 'font', 'size', 'left', 'center', 'right', 'justify', 'indent', 'sub', 'sup', 'ispoiler']);
 
 const TAG = /\[(\/?)([a-z]+|\*)(=[^\]]*|\s[^\]]*)?\]/gi;
 // A thread link can point at one of its posts: …/threads/title.12/post-345, …/#post-345 or …/page-3#post-345
@@ -456,14 +456,17 @@ class Renderer {
         return `<blockquote><p><strong>Spoiler${title}</strong></p>${this.blocks(node.children)}</blockquote>`;
       }
       case 'hr': return '<hr>';
-      case 'table':
-        return node.children
+      case 'table': {
+        // As the editor writes a table: rows straight in tbody, each cell's content in paragraphs
+        const rows = node.children
           .filter((row): row is TagNode => row.type === 'tag' && row.name === 'tr')
-          .map((row) => {
-            const cells = row.children.filter((cell): cell is TagNode => cell.type === 'tag');
-            return `<p>${cells.map((cell) => this.inlineChildren(cell.children).trim()).join(' | ')}</p>`;
-          })
-          .join('');
+          .map((row) => row.children
+            .filter((cell): cell is TagNode => cell.type === 'tag' && (cell.name === 'td' || cell.name === 'th'))
+            .map((cell) => `<${cell.name}>${this.blocks(cell.children) || '<p></p>'}</${cell.name}>`)
+            .join(''))
+          .filter(Boolean);
+        return rows.length ? `<table><tbody>${rows.map((row) => `<tr>${row}</tr>`).join('')}</tbody></table>` : '';
+      }
       default: return this.blocks(node.children);
     }
   }
