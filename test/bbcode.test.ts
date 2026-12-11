@@ -134,6 +134,16 @@ test('lists, code and headings', () => {
   assert.equal(html('[HEADING=1]Title[/HEADING]'), '<h2>Title</h2>');
 });
 
+test('tables as the editor writes them', () => {
+  const stats = emptyStats();
+  assert.equal(
+    html('[TABLE]\n[TR]\n[TH]Gang[/TH]\n[TH]Rating[/TH]\n[/TR]\n[TR]\n[TD][B]Goliath[/B][/TD]\n[TD][/TD]\n[/TR]\n[/TABLE]\nAfter', stats),
+    '<table><tbody><tr><th><p>Gang</p></th><th><p>Rating</p></th></tr><tr><td><p><strong>Goliath</strong></p></td><td><p></p></td></tr></tbody></table><p>After</p>',
+  );
+  assert.equal(html('[TABLE]stray text[TR][/TR][/TABLE]'), '<p></p>');
+  assert.equal(stats.lossyTags.table, undefined);
+});
+
 test('spoilers, media and lossy tags', () => {
   const stats = emptyStats();
   assert.equal(html('[SPOILER=Ending]x[/SPOILER]', stats), '<blockquote><p><strong>Spoiler: Ending</strong></p><p>x</p></blockquote>');
